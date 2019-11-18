@@ -9,6 +9,8 @@ FILENAMES = {1: ('str_abba.py', 10),
 			 5: ('cal_frequency.py', 15),
 			 6: ('no_three_sum.py', 15)}
 
+# TODO fix this code so that only the function is imported
+
 def task1(module):
 
 	returned, output = std_in_out(module.str_abba, "Hi\nAnne")
