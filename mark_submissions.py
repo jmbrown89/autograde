@@ -83,7 +83,7 @@ def mark_submission(sub, student_data):
 
 	# Keep track of per-task marks and feedback
 	marks = []
-	feedbacks = ['Feedback']
+	feedbacks = ['Feedback: ']
 
 	for t, (name, max_mark) in FILENAMES.items():
 
@@ -93,9 +93,7 @@ def mark_submission(sub, student_data):
 		# Appears to have been marked already
 		if not student_data.loc[id_].isnull()[f'Task {t}']:
 			print(student_data.loc[id_])
-			skip = input("Already appears to be marked. Skip? (y/n)").lower() == 'y'
-			if skip:
-				return
+			return input("Already appears to be marked. Skip? (y/n)").lower() == 'y'				
 
 		# Python file with correct name could not be found
 		if fname is None:
@@ -103,7 +101,8 @@ def mark_submission(sub, student_data):
 			student_data.at[id_, f'Task {t}'] = 0
 			continue
 
-		sub.display_file(fname)  # visual check of code for safety/quality
+		 # Visual check of code for safety/quality
+		sub.display_file(fname) 
 
 		if input("Is that code safe to import and run? (y/n)").lower() != 'y':
 			print("Skipped!")
@@ -111,6 +110,7 @@ def mark_submission(sub, student_data):
 			plt.close()
 			continue
 
+		# Import as a module
 		module_name= Path(fname).stem
 		full_path = tmp_dir / fname
 		spec = importlib.util.spec_from_file_location(f"{module_name}.{module_name}", full_path)
@@ -121,17 +121,16 @@ def mark_submission(sub, student_data):
 		time.sleep(0.5)
 
 		try:
-			result, total = TASKS[t-1](module)
+			result = TASKS[t-1](module)
 			if result:
 				msg = f"Code works! Input mark (out of {max_mark}) or hit 'Enter' for maximum: "
 			else:
-				msg = f"Code doesn't work. Input mark (out of {max_mark}): "
+				msg = f"Code is incorrect. Input mark (out of {max_mark}): "
 		except Exception as e:
 			print(e)
-			total = 0
 			msg = f"Exception thrown! Input mark (out of {max_mark}: "
 
-		mark = int(input(msg) or total)
+		mark = int(input(msg) or max_mark)
 		marks.append(mark)
 		student_data.at[id_, f'Task {t}'] = mark
 		feedbacks.append(f'Task {t}: {input("Feedback for the student: ")}')
@@ -206,7 +205,7 @@ if __name__ == '__main__':
 			mark_submission(sub, student_data)
 			student_data.to_csv(xls, encoding="utf-16")
 			print("Data saved.")
-		except KeyboardError:
+		except KeyboardInterrupt:
 			print("Marking interrupted! Clearing temp directory.")
 			rmtree(sub.tmp_dir)
 

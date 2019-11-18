@@ -10,11 +10,11 @@ FILENAMES = {1: ('str_abba.py', 10),
 			 6: ('no_three_sum.py', 15)}
 
 # TODO fix this code so that only the function is imported
-
 def task1(module):
 
 	returned, output = std_in_out(module.str_abba, "Hi\nAnne")
-	return "HiAnneAnneHi" in output, 10
+	return "HiAnneAnneHi" in output
+
 
 def task2(module):
 
@@ -32,7 +32,8 @@ def task2(module):
 		output = buf.getvalue()
 
 	sys.stdin = std_in
-	return f"You are younger than me by {expected_output} year(s)" in output, 15
+	print(output)
+	return f"You are younger than me by {expected_output} year(s)" in output
 
 
 def task3(module):
@@ -40,10 +41,11 @@ def task3(module):
 	try:
 		module.guessing_game()
 	except Exception:
-		return False, 15
+		return False
 	except KeyboardInterrupt:
 		print("Execution of student code cancelled.")
-	return True, 15
+	return True
+
 
 def task4(module):
 
@@ -59,9 +61,10 @@ def task4(module):
 
 		if returned is None:
 			print(f"pig_latin does not return the result - it prints: '{output}'")
-			return translation in output.lower(), 20
+			return translation in output.lower()
 
-	return translation == returned.lower(), 20
+	return translation == returned.lower()
+
 
 def task5(module):
 
@@ -70,7 +73,8 @@ def task5(module):
 	print("There should be ('i', 3), ('o', 3), ('e', 2), ('u', 2), and all other letters once.")
 	print(f"Output: \n '{output}'")
 
-	return input("Did their code work? (y/n)").lower() == 'y', 15
+	return input("Did their code work? (y/n)").lower() == 'y'
+
 
 def task6(module):
 
@@ -85,9 +89,10 @@ def task6(module):
 
 	except KeyboardInterrupt:
 		print("Execution of student code cancelled.")
-		return False, 15
+		return False
 
-	return all(results), 15
+	return all(results)
+
 
 def std_in_out(func, arg):
 
