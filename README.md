@@ -24,9 +24,9 @@ A code base to assist in the marking of programming assignments submitted to Bla
 - Once run, you can give marks and feedback which are saved in the spreadsheet
 - The process repeats until all students have been marked
 
-## Caveats
+## Important!
 - Marks for your completed assignments are saved in the CSV file as you go along.
-- You can Ctrl+C at any time to interrupt marking of a studen (you may need to hit 'Enter' as well)
+- You can Ctrl+C at any time to interrupt marking of a student (you may need to hit 'Enter' as well)
 - If you interrupt/quit before finishing marking an assignment, it will *not* be saved.
 - Running the script a second time will give you the option to re-mark, you can skip those if you wish.
 
