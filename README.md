@@ -10,7 +10,7 @@ A code base to assist in the marking of programming assignments submitted to Bla
   - Download assignments via the "Assignment File Download" menu option. Be sure to click "Show all" to include all students.
   - Download the grade report as a CSV file, via "Work Offline". Ensure you select the relevant column and delimiter type as "comma".
   - Delete rows for students you are not responsible for marking - these will be ignored by autograde.
-- Run the script `mark_submission.py` via `python mark_submission.py <zip-file> <csv-file>`
+- Run via `python mark_submission.py <zip-file> <csv-file>`
   - `<zip-file>` should be the archive containing all student assignment submissions - do not unzip it first
   - `<csv-file>` should be the grade report, which will be updated by the program as you proceed
  - Follow the instructions for each student submission, providing marks or feedback via the terminal.
