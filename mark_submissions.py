@@ -200,8 +200,17 @@ if __name__ == '__main__':
 	submissions = sorted(submissions, key=lambda x: x.name.split()[-1])
 	for sub in submissions:
 		
-		mark_submission(sub, student_data)
-		student_data.to_csv(xls, encoding="utf-16")
-		print("Data saved.")
+		if sub.id_ not in student_data.index:
+			continue
+		try:
+			mark_submission(sub, student_data)
+			student_data.to_csv(xls, encoding="utf-16")
+			print("Data saved.")
+		except KeyboardError:
+			print("Marking interrupted! Clearing temp directory.")
+			rmtree(sub.tmp_dir)
+
+			if input("Quit? (y/n)").lower() == 'y':
+				exit(0)
 
 	print("Marking complete!")
