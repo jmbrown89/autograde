@@ -53,7 +53,7 @@ class Submission:
 
 			code = pf.read()
 			formatter = ImageFormatter(font_name="Liberation Mono", font_size=20)
-			img_file = self.tmp_dir / "code.bmp"
+			img_file = (self.tmp_dir / Path(filename).stem).with_suffix('.bmp')
 
 			with open(img_file, "wb") as f:
 				f.write(highlight(code, PythonLexer(), formatter))
@@ -66,34 +66,56 @@ class Submission:
 			plt.pause(0.001)
 	
 
+
 def mark_submission(sub, student_data):
 
 	# Unzip submission 
 	print(sub)
 	id_ = sub.id_
+
 	tmp_dir = Path(sub.unzip())
 	student_data.at[id_, 'Complete'] = True
 
 	# Verify that files have been submitted with correct names
 	complete, py_files = sub.validate(tmp_dir)
+
 	if not complete:
 		print("Incomplete submission. Files submitted:")
 		print('\n'.join(str(x) for x in py_files))
 		student_data.at[id_, 'Complete'] = False
-
+		
 	# Keep track of per-task marks and feedback
 	marks = []
-	feedbacks = ['Feedback: ']
+	feedbacks = []
 
 	for t, (name, max_mark) in FILENAMES.items():
 
 		print(f"### Task {t} ###")
 		fname = py_files.get(name)
 
+		# Visual check of code for safety/quality
+		if fname:
+			sub.display_file(fname) 
+
 		# Appears to have been marked already
 		if not student_data.loc[id_].isnull()[f'Task {t}']:
 			print(student_data.loc[id_])
-			return input("Already appears to be marked. Skip? (y/n)").lower() == 'y'				
+			print(f"~~~ {tmp_dir} ~~~")
+			choice = input(f"Task {t} appears to be marked!\nType 'r' to remark, 's' to skip this student, 'f' for feedback, or 'Enter' to go next task: ")	
+			if choice.lower() == 's':
+				plt.close()
+				return
+			elif choice.lower() == 'r':
+				pass
+			elif choice.lower() == 'f':
+				fb = input("Feedback for the student: ")
+				feedbacks.append(f'Task {t}: ' + fb)
+				plt.close('all')
+				continue
+			else:
+				plt.close('all')
+				marks.append(student_data.loc[id_, f'Task {t}'])
+				continue
 
 		# Python file with correct name could not be found
 		if fname is None:
@@ -101,21 +123,28 @@ def mark_submission(sub, student_data):
 			student_data.at[id_, f'Task {t}'] = 0
 			continue
 
-		 # Visual check of code for safety/quality
-		sub.display_file(fname) 
-
 		if input("Is that code safe to import and run? (y/n)").lower() != 'y':
 			print("Skipped!")
 			student_data.at[id_, f'Task {t}'] = 0
 			plt.close()
 			continue
 
+		fb = input("Feedback for the student (quality, mistakes etc.): ")
+		feedbacks.append(f'Task {t}: ' + fb)
+
 		# Import as a module
 		module_name= Path(fname).stem
 		full_path = tmp_dir / fname
 		spec = importlib.util.spec_from_file_location(f"{module_name}.{module_name}", full_path)
 		module = importlib.util.module_from_spec(spec)
-		spec.loader.exec_module(module) 
+
+		try:
+			spec.loader.exec_module(module)
+		except:
+			print("Import failed due to exception. Zero mark awarded.")
+			student_data.at[id_, f'Task {t}'] = 0
+			plt.close()
+			continue
 
 		print("Executing code...")
 		time.sleep(0.5)
@@ -126,29 +155,39 @@ def mark_submission(sub, student_data):
 				msg = f"Code works! Input mark (out of {max_mark}) or hit 'Enter' for maximum: "
 			else:
 				msg = f"Code is incorrect. Input mark (out of {max_mark}): "
+		except AttributeError:
+			msg = f"Code does not use a function. Input mark (out of {max_mark}): "
 		except Exception as e:
-			print(e)
-			msg = f"Exception thrown! Input mark (out of {max_mark}: "
+			msg = f"Exception thrown! Input mark (out of {max_mark}): "
 
 		mark = int(input(msg) or max_mark)
 		marks.append(mark)
 		student_data.at[id_, f'Task {t}'] = mark
-		feedbacks.append(f'Task {t}: {input("Feedback for the student: ")}')
 		plt.close()
+
 
 	presentation = int(input("Please input marks for overall code presentation (out of 10): "))
 	student_data.at[id_, 'Presentation'] = presentation
-	rmtree(tmp_dir)
+	task_names = [f"Task {i}" for i in range(1, 7)]
 
-	total = sum(marks) + presentation
+	data_marks = sum(student_data.loc[id_][task_names].values)
+	print(data_marks)
+	total = int(data_marks) + presentation
 	print(f"Student scored {total}/{100} overall.")
 	student_data.at[id_, 'Total'] = total
-	student_data.at[id_, 'Feedback'] = ' '.join(feedbacks)
 
-	check = input("Go to next submission? ('Enter' to continue, or 'n' to re-assess task) ")
-	if check == 'n':
-		mark_submission(sub, student_data)
-	
+	if feedbacks:
+		student_data.at[id_, 'Feedback'] = ' '.join(feedbacks)
+
+
+def load_csv(xls):
+
+	try:
+		student_data = pd.read_csv(xls, encoding="utf-16").set_index('Student ID')
+	except UnicodeError:
+		student_data = pd.read_csv(xls).set_index('Student ID')
+
+	return student_data
 
 if __name__ == '__main__':
 
@@ -158,16 +197,13 @@ if __name__ == '__main__':
 		print("Usage: python mark_submissions.py <bulk-download.zip> <grade-report.xls>")
 		exit(1)
 
-	# Load the Excel file using Pandas - UTF-16 encoding
-	try:
-		student_data = pd.read_csv(xls, encoding="utf-16").set_index('Student ID')
-	except UnicodeError:
-		student_data = pd.read_csv(xls).set_index('Student ID')
+	student_data = load_csv(xls)
 
 	if "Complete" not in student_data.columns: # file hasn't been saved before
 		columns = ["Complete"] + [f"Task {i}" for i in range(1, 7)] + ["Presentation", "Feedback", "Total"]
 		student_data = pd.concat([student_data, pd.DataFrame(columns=columns)], axis=1)
-		student_data['Feedback'] = student_data['Feedback'].astype(str)
+
+	student_data['Feedback'] = student_data['Feedback'].astype(str)
 
 	# Unzip the bulk download and parse
 	unzip_dir = Path(Path(zipfile).stem)
@@ -199,15 +235,21 @@ if __name__ == '__main__':
 	submissions = sorted(submissions, key=lambda x: x.name.split()[-1])
 	for sub in submissions:
 		
-		if sub.id_ not in student_data.index:
+		if sub.id_ not in student_data.index or student_data.loc[sub.id_, 'Total'] > 0:
 			continue
 		try:
 			mark_submission(sub, student_data)
 			student_data.to_csv(xls, encoding="utf-16")
 			print("Data saved.")
+			# rmtree(sub.tmp_dir)
+
 		except KeyboardInterrupt:
-			print("Marking interrupted! Clearing temp directory.")
-			rmtree(sub.tmp_dir)
+			print("Marking interrupted!")
+
+			try:
+				rmtree(sub.tmp_dir)
+			except FileNotFoundError:
+				pass
 
 			if input("Quit? (y/n)").lower() == 'y':
 				exit(0)

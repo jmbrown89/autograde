@@ -22,17 +22,11 @@ def task2(module):
 		"What is the expected age difference based on an input of 10?"
 	))
 
-	std_in = sys.stdin
-	with StringIO() as buf, redirect_stdout(buf):
-
-		f = StringIO('10')
-		sys.stdin = f
+	try:
 		module.compare_ages()
-		f.close()
-		output = buf.getvalue()
+	except AttributeError:
+		raise
 
-	sys.stdin = std_in
-	print(output)
 	return f"You are younger than me by {expected_output} year(s)" in output
 
 
