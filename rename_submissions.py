@@ -2,18 +2,37 @@ import click
 from pathlib import Path
 from glob import glob
 from shutil import copy
-from zipfile import ZipFile
+from zipfile import ZipFile, BadZipFile
 from tqdm import tqdm
+import time
 KEYS = ["Name", "Date Submitted", "Filename"]
 
 
-@click.command(help="Please specify two folders; one containing zipped submissions and text files, and an output folder.")
-@click.argument('submission_dir', type=click.Path(exists=True))
-@click.argument('marking_dir', type=click.Path(exists=False))
-def rename_all(submission_dir, marking_dir):
+@click.command(help="Please specify the bulk zip from Blackboard, and the directory where renamed submissions should go")
+@click.argument('submission_zip', type=click.Path(exists=True))
+@click.argument('marking_dir', type=click.Path(exists=False), nargs=-1)
+def rename_all(submission_zip, marking_dir):
+
+    print("### Renaming bulk downloaded Blackboard submissions ###")
+    time.sleep(1)
 
     # Prepare directories 
-    submission_dir = Path(submission_dir)
+    submission_zip = Path(submission_zip)
+    submission_dir = (submission_zip.parent / submission_zip.name).with_suffix('')
+
+    try:
+        with ZipFile(submission_zip, 'r') as bulk:
+            bulk.extractall(submission_dir)
+    except BadZipFile as e:
+        print(e)
+        return
+
+    # Create marking directory, if it doesn't exist
+    print(f"Bulk submission unzipped to '{submission_dir}'")
+
+    if not marking_dir:
+        marking_dir = submission_zip.parent / 'renamed'
+
     marking_dir = Path(marking_dir)
     marking_dir.mkdir(exist_ok=True, parents=False)
 
