@@ -5,6 +5,7 @@ from shutil import copy
 from zipfile import ZipFile, BadZipFile
 from tqdm import tqdm
 import time
+from collections import defaultdict
 KEYS = ["Name", "Date Submitted", "Filename"]
 
 
@@ -20,25 +21,28 @@ def rename_all(submission_zip, marking_dir):
     submission_zip = Path(submission_zip)
     submission_dir = (submission_zip.parent / submission_zip.name).with_suffix('')
 
-    try:
-        with ZipFile(submission_zip, 'r') as bulk:
-            bulk.extractall(submission_dir)
-    except BadZipFile as e:
-        print(e)
-        return
+    if submission_dir.is_dir:
+        print(f"Already unzipped to '{submission_dir}'")
+    else:
+        try:
+            with ZipFile(submission_zip, 'r') as bulk:
+                bulk.extractall(submission_dir)
+        except BadZipFile as e:
+            print(e)
+            return
 
     # Create marking directory, if it doesn't exist
     print(f"Bulk submission unzipped to '{submission_dir}'")
 
     if not marking_dir:
-        marking_dir = submission_zip.parent / 'renamed'
+        marking_dir = (submission_zip.parent / 'renamed',)
 
-    marking_dir = Path(marking_dir)
+    marking_dir = Path(marking_dir[0])
     marking_dir.mkdir(exist_ok=True, parents=False)
 
     # Find all txt files
     txt_files = glob(str(Path(submission_dir) / "*.txt"))
-    errors = []
+    errors = set()
 
     print(f"Unzipping and renaming {len(txt_files)} submissions")
 
@@ -46,32 +50,54 @@ def rename_all(submission_zip, marking_dir):
     for text_file in tqdm(txt_files):
 
         student_data = parse_txt_file(text_file)
-        zip_path = submission_dir / student_data["Filename"]
+
+        # Make code dirs
         renamed_dir = marking_dir / student_data["Name"]
         code_dir = renamed_dir / "code"
         code_dir.mkdir(parents=True, exist_ok=True)
 
-        try:
-            with ZipFile(zip_path, 'r') as fh:
-                fh.extractall(code_dir)
-        except Exception as e:
-            with open(renamed_dir / "errors.txt", "w") as err:
-                err.write(str(e))
-            errors.append(student_data["Name"])
-        finally:
-            copy(text_file, (renamed_dir /student_data["Name"]).with_suffix(".txt"))
+        # Loop through zip files
+        for file in student_data["Filename"]:
+
+            zip_path = submission_dir / file
+
+            try:
+                with ZipFile(zip_path, 'r') as fh:
+                    fh.extractall(code_dir)
+            except Exception as e:
+                with open(renamed_dir / "errors.txt", "a+") as err:
+                    err.write(f"{str(e)}: {str(zip_path.name)}\n")
+                errors.add(student_data["Name"])
+            finally:
+                copy(text_file, (renamed_dir /student_data["Name"]).with_suffix(".txt"))
 
     print(f"All valid submissions unzipped to '{marking_dir}'")
     if errors:
         print("The following submissions were invalid (see error.txt for details)")
         print("\n".join(errors))
 
+
 def parse_txt_file(txt_f):
 
+    student_data = defaultdict(list)
     # Load data into a tuple of tuples, convert to dictionary
     with open(txt_f, "r") as f: 
-        student_data = ((line.strip().split(": ")) for line in f.readlines())
-        student_data = {tup[0]: tup[1] for tup in student_data if tup[0] in KEYS}
+        student_tuples = list((line.strip().split(": ")) for line in f.readlines())
+
+        for tup in student_tuples:
+            
+            try:
+                k, v = tup
+                if k not in KEYS:
+                    continue
+                else:
+                    student_data[k].append(v)
+
+                if k != "Filename":
+                    student_data[k] = student_data[k][0]
+
+            except ValueError:
+                pass
 
     # Get rid of spaces
     student_data["Name"] = student_data["Name"].replace(" ", "_")
