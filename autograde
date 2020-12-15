@@ -1,0 +1,29 @@
+#!/usr/bin/env python
+from __future__ import absolute_import
+
+import click
+import pkg_resources
+
+from rename import rename_all
+VERSION = pkg_resources.require("autograde")[0].version  
+
+
+@click.group()
+@click.version_option(version=VERSION, prog_name='autograde')
+def cmds():
+    pass
+
+
+@click.command(help="Please specify the bulk zip from Blackboard, and the directory where renamed submissions should go")
+@click.argument('submission_zip', type=click.Path(exists=True))
+@click.argument('marking_dir', type=click.Path(exists=False), nargs=-1)
+def rename(submission_zip, marking_dir):
+
+    rename_all(submission_zip, marking_dir)
+
+
+# Add click commands to group
+cmds.add_command(rename)
+
+if __name__ == '__main__':  # pragma: no cover
+    cmds()
