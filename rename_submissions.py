@@ -82,6 +82,8 @@ def parse_txt_file(txt_f):
     student_data = defaultdict(list)
     # Load data into a tuple of tuples, convert to dictionary
     with open(txt_f, "r") as f: 
+
+        student_data['id'] = txt_f.name.split("_")[1]
         student_tuples = list((line.strip().split(": ")) for line in f.readlines())
 
         for tup in student_tuples:

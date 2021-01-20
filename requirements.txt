@@ -3,8 +3,6 @@ certifi==2019.11.28
 cffi==1.14.0
 chardet==3.0.4
 click==7.1.1
-conda==4.8.3
-conda-package-handling==1.6.0
 cryptography==2.8
 idna==2.8
 menuinst==1.4.16
