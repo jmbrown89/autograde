@@ -11,8 +11,8 @@ KEYS = ["Name", "Date Submitted", "Filename"]
 
 @click.command(help="Please specify the bulk zip from Blackboard, and the directory where renamed submissions should go")
 @click.argument('submission_zip', type=click.Path(exists=True))
-@click.argument('marking_dir', type=click.Path(exists=False), nargs=-1)
-def rename_all(submission_zip, marking_dir):
+@click.argument('reports_dir', type=click.Path(exists=True), nargs=-1)
+def rename_all(submission_zip, reports_dir):
 
     print("### Renaming bulk downloaded Blackboard submissions ###")
     time.sleep(1)
@@ -21,34 +21,37 @@ def rename_all(submission_zip, marking_dir):
     submission_zip = Path(submission_zip)
     submission_dir = (submission_zip.parent / submission_zip.name).with_suffix('')
 
-    if submission_dir.is_dir:
+    if submission_dir.is_dir():
         print(f"Already unzipped to '{submission_dir}'")
     else:
         try:
             with ZipFile(submission_zip, 'r') as bulk:
                 bulk.extractall(submission_dir)
+                print(f"Bulk submission unzipped to '{submission_dir}'")
         except BadZipFile as e:
             print(e)
             return
 
-    # Create marking directory, if it doesn't exist
-    print(f"Bulk submission unzipped to '{submission_dir}'")
-
-    if not marking_dir:
-        marking_dir = (submission_zip.parent / 'renamed',)
-
-    marking_dir = Path(marking_dir[0])
+    # Create marking directory
+    marking_dir = Path(submission_zip.parent / 'renamed')
     marking_dir.mkdir(exist_ok=True, parents=False)
 
     # Find all txt files
     txt_files = glob(str(Path(submission_dir) / "*.txt"))
     errors = set()
 
+    # Find reports, if applicable
+    reports = []
+    if reports_dir:
+        reports_dir = Path(reports_dir[0])
+        reports = list(reports_dir.glob("*.pdf"))
+
     print(f"Unzipping and renaming {len(txt_files)} submissions")
 
     # Parse txt files to find the submission data
     for text_file in tqdm(txt_files):
 
+        # Parse student data from txt file
         student_data = parse_txt_file(text_file)
 
         # Make code dirs
@@ -69,7 +72,22 @@ def rename_all(submission_zip, marking_dir):
                     err.write(f"{str(e)}: {str(zip_path.name)}\n")
                 errors.add(student_data["Name"])
             finally:
-                copy(text_file, (renamed_dir /student_data["Name"]).with_suffix(".txt"))
+                copy(text_file, (renamed_dir / student_data["Name"]).with_suffix(".txt"))
+
+        # TODO Retrieve report
+        if reports:
+            
+            name = "_".join(student_data["Name"].split("_")[0:-1])
+            candidates = [x for x in reports if str(x.name).startswith(name)]
+
+            if len(candidates) != 1:
+                with open(renamed_dir / "errors.txt", "a+") as err:
+                    err.write(f"No unique report found for '{name}' (double-check Blackboard)")
+                errors.add(student_data["Name"])
+                continue
+
+            copy(candidates[0], renamed_dir)
+
 
     print(f"All valid submissions unzipped to '{marking_dir}'")
     if errors:
@@ -79,6 +97,7 @@ def rename_all(submission_zip, marking_dir):
 
 def parse_txt_file(txt_f):
 
+    txt_f = Path(txt_f)
     student_data = defaultdict(list)
     # Load data into a tuple of tuples, convert to dictionary
     with open(txt_f, "r") as f: 

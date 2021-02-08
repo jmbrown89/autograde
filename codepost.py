@@ -52,21 +52,23 @@ def codepost(submission_zip, out_dir):
 
                 # New zip file to create
                 includes_zip = True
-                new_zip = (sub_file.parent / "_".join(sub_file.name.split("_")[1:4])).with_suffix(".zip")
-                
-                print(sub_file, new_zip)
-                move(tmp_bulk / sub_file, out_dir / new_zip)
+                new_dir = out_dir / (sub_file.parent / "_".join(sub_file.name.split("_")[1:4]))
+                new_zip = new_dir.with_suffix(".zip")
+                new_dir.mkdir()
+
+                #print(sub_file, new_zip)
+                move(tmp_bulk / sub_file, new_zip)
 
                 # Unzip to a temp file, flag invalid files
                 valid_files = []
 
-                with TemporaryDirectory() as tmp_dir, ZipFile(out_dir / new_zip, 'r') as sub:
+                with ZipFile(out_dir / new_zip, 'r') as sub:
 
-                    sub.extractall(tmp_dir)
-                    all_files = list(Path(tmp_dir).rglob("*.*"))
+                    sub.extractall(new_dir)
+                    all_files = list(Path(new_dir).rglob("*.*"))
 
                     for ext in VALID_EXTS:
-                        valid_files.extend(Path(tmp_dir).rglob("*"+ext))
+                        valid_files.extend(Path(new_dir).rglob("*"+ext))
 
                     if len(all_files) == len(valid_files):
                         valid_submission = True
