@@ -1,7 +1,7 @@
 import click
 from pathlib import Path
 from glob import glob
-from shutil import copy
+from shutil import copy, rmtree
 from zipfile import ZipFile, BadZipFile
 from tqdm import tqdm
 import time
@@ -9,12 +9,9 @@ from collections import defaultdict
 KEYS = ["Name", "Date Submitted", "Filename"]
 
 
-@click.command(help="Please specify the bulk zip from Blackboard, and the directory where renamed submissions should go")
-@click.argument('submission_zip', type=click.Path(exists=True))
-@click.argument('reports_dir', type=click.Path(exists=True), nargs=-1)
-def rename_all(submission_zip, reports_dir):
+def rename_all(submission_zip, reports_dir, cleanup=True):
 
-    print("### Renaming bulk downloaded Blackboard submissions ###")
+    print("autograde | renaming Blackboard submissions...")
     time.sleep(1)
 
     # Prepare directories 
@@ -91,8 +88,11 @@ def rename_all(submission_zip, reports_dir):
 
     print(f"All valid submissions unzipped to '{marking_dir}'")
     if errors:
-        print("The following submissions were invalid (see error.txt for details)")
+        print("The following submissions were invalid (see errors.txt for details)")
         print("\n".join(errors))
+
+    if cleanup:
+        rmtree(submission_dir)
 
 
 def parse_txt_file(txt_f):
@@ -123,7 +123,3 @@ def parse_txt_file(txt_f):
     # Get rid of spaces
     student_data["Name"] = student_data["Name"].replace(" ", "_")
     return student_data
-
-if __name__ == "__main__":
-
-    rename_all()

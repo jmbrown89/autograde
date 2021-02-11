@@ -7,7 +7,7 @@ with open("README.md", "r") as fh:
 
 setuptools.setup(
     name='autograde',
-    version='0.1',
+    version='0.2',
     scripts=['autograde'],
     author="James Brown",
     author_email="jamesbrown[at]lincoln.ac.uk",

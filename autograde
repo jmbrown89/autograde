@@ -4,7 +4,7 @@ from __future__ import absolute_import
 import click
 import pkg_resources
 
-from rename import rename_all
+from rename_submissions import rename_all
 VERSION = pkg_resources.require("autograde")[0].version  
 
 
@@ -14,12 +14,13 @@ def cmds():
     pass
 
 
-@click.command(help="Please specify the bulk zip from Blackboard, and the directory where renamed submissions should go")
+@click.command(help="Specify a bulk zip and (optionally) folder of reports")
 @click.argument('submission_zip', type=click.Path(exists=True))
-@click.argument('marking_dir', type=click.Path(exists=False), nargs=-1)
-def rename(submission_zip, marking_dir):
+@click.argument('reports_dir', type=click.Path(exists=False), nargs=-1)
+@click.option('--clean')
+def rename(submission_zip, reports_dir):
 
-    rename_all(submission_zip, marking_dir)
+    rename_all(submission_zip, reports_dir)
 
 
 # Add click commands to group
