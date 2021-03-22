@@ -1,3 +1,4 @@
+import sys
 import click
 from pathlib import Path
 from glob import glob
@@ -6,10 +7,12 @@ from zipfile import ZipFile, BadZipFile
 from tqdm import tqdm
 import time
 from collections import defaultdict
+import warnings
+
 KEYS = ["Name", "Date Submitted", "Filename"]
 
 
-def rename_all(submission_zip, reports_dir, cleanup=True):
+def rename_all(submission_zip, reports_dir, out_dir="renamed", cleanup=True):
 
     print("autograde | renaming Blackboard submissions...")
     time.sleep(1)
@@ -19,18 +22,17 @@ def rename_all(submission_zip, reports_dir, cleanup=True):
     submission_dir = (submission_zip.parent / submission_zip.name).with_suffix('')
 
     if submission_dir.is_dir():
-        print(f"Already unzipped to '{submission_dir}'")
+        print(f"Already unzipped to '{submission_dir}'. Skipping...")
     else:
         try:
             with ZipFile(submission_zip, 'r') as bulk:
                 bulk.extractall(submission_dir)
-                print(f"Bulk submission unzipped to '{submission_dir}'")
         except BadZipFile as e:
-            print(e)
+            print("Unable to extract bulk submission - zip invalid. Terminating.")
             return
 
     # Create marking directory
-    marking_dir = Path(submission_zip.parent / 'renamed')
+    marking_dir = Path(submission_zip.parent / out_dir)
     marking_dir.mkdir(exist_ok=True, parents=False)
 
     # Find all txt files
@@ -71,7 +73,7 @@ def rename_all(submission_zip, reports_dir, cleanup=True):
             finally:
                 copy(text_file, (renamed_dir / student_data["Name"]).with_suffix(".txt"))
 
-        # TODO Retrieve report
+        # Retrieve report
         if reports:
             
             name = "_".join(student_data["Name"].split("_")[0:-1])

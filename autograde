@@ -16,11 +16,11 @@ def cmds():
 
 @click.command(help="Specify a bulk zip and (optionally) folder of reports")
 @click.argument('submission_zip', type=click.Path(exists=True))
-@click.argument('reports_dir', type=click.Path(exists=False), nargs=-1)
-@click.option('--clean')
-def rename(submission_zip, reports_dir):
+@click.argument('reports_dir', type=click.Path(exists=True), nargs=-1)
+@click.option('-o', '--out-dir', type=click.Path(exists=False), default="renamed")
+def rename(submission_zip, reports_dir, out_dir):
 
-    rename_all(submission_zip, reports_dir)
+    rename_all(submission_zip, reports_dir, out_dir)
 
 
 # Add click commands to group
