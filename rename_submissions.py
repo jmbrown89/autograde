@@ -42,8 +42,8 @@ def rename_all(submission_zip, reports_dir, out_dir="renamed", cleanup=True):
     # Find reports, if applicable
     reports = []
     if reports_dir:
-        reports_dir = Path(reports_dir[0])
-        reports = list(reports_dir.glob("*.pdf"))
+        reports_dir = Path(reports_dir)
+        reports = list(reports_dir.glob("*.*"))
 
     print(f"Unzipping and renaming {len(txt_files)} submissions")
 
@@ -76,8 +76,14 @@ def rename_all(submission_zip, reports_dir, out_dir="renamed", cleanup=True):
         # Retrieve report
         if reports:
             
-            name = "_".join(student_data["Name"].split("_")[0:-1])
-            candidates = [x for x in reports if str(x.name).startswith(name)]
+            name = ", ".join(student_data["Name"].split("_")[0:-1][::-1])
+            candidates = []
+            for f in reports:
+                try:
+                    if str(f.name).split(" - ")[1].startswith(name):
+                        candidates.append(f)
+                except IndexError:
+                    pass
 
             if len(candidates) != 1:
                 with open(renamed_dir / "errors.txt", "a+") as err:
@@ -125,3 +131,9 @@ def parse_txt_file(txt_f):
     # Get rid of spaces
     student_data["Name"] = student_data["Name"].replace(" ", "_")
     return student_data
+
+
+if __name__ == "__main__":
+
+    import sys
+    rename_all(sys.argv[1], sys.argv[2])
