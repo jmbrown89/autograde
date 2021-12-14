@@ -4,7 +4,7 @@ from __future__ import absolute_import
 import click
 import pkg_resources
 
-from rename_submissions import rename_all
+from rename.rename import rename_all
 VERSION = pkg_resources.require("autograde")[0].version  
 
 
@@ -20,6 +20,7 @@ def cmds():
 @click.option('-o', '--out-dir', type=click.Path(exists=False), default="renamed")
 def rename(submission_zip, reports_dir, out_dir):
 
+    reports_dir = reports_dir if reports_dir else None
     rename_all(submission_zip, reports_dir, out_dir)
 
 
