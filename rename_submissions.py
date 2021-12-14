@@ -75,13 +75,19 @@ def rename_all(submission_zip, reports_dir, out_dir="renamed", cleanup=True):
 
         # Retrieve report
         if reports:
-            
-            name = "_".join(student_data["Name"].split("_")[0:-1])
-            candidates = [x for x in reports if str(x.name).startswith(name)]
+            fname, lname = student_data["Name"].split("_")[0:-1]
+
+            candidates = []
+            for r in reports:
+
+                first_name = r.name.split(" - ")[1].split(", ")[1].split()[0]
+                last_name = r.name.split(" - ")[1].split(", ")[0]
+                if fname == first_name and lname == last_name:
+                    candidates.append(r)
 
             if len(candidates) != 1:
                 with open(renamed_dir / "errors.txt", "a+") as err:
-                    err.write(f"No unique report found for '{name}' (double-check Blackboard)")
+                    err.write(f"No unique report found for '{fname} {lname}' (double-check Blackboard)")
                 errors.add(student_data["Name"])
                 continue
 
@@ -125,3 +131,9 @@ def parse_txt_file(txt_f):
     # Get rid of spaces
     student_data["Name"] = student_data["Name"].replace(" ", "_")
     return student_data
+
+
+if __name__ == "__main__":
+
+    import sys
+    rename_all(sys.argv[1], [sys.argv[2]])
