@@ -79,9 +79,14 @@ def rename_all(submission_zip, reports_dir, out_dir="renamed", cleanup=True):
 
             candidates = []
             for r in reports:
+
+                if r.suffix.lower() != ".pdf": continue
+
                 try:
-                    first_name = r.name.split(" - ")[1].split(", ")[1].split()[0]
-                    last_name = r.name.split(" - ")[1].split(", ")[0]
+                    id, report_title = r.name.split(" - ")[:2]
+                    parts = report_title.split(" ")
+                    first_name, last_name = parts[0], parts[1]
+
                     if fname.lower() == first_name.lower() and lname.lower() == last_name.lower():
                         candidates.append(r)
                 except IndexError:
