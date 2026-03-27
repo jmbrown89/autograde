@@ -10,6 +10,7 @@ from click.testing import CliRunner
 sys.path.insert(0, str(Path(__file__).parent.parent / "src"))
 
 from autograde.cli import cli
+from autograde.runners.diff import diff_submissions
 from autograde.runners.normalise import normalise_submissions
 from autograde.runners.rename import rename_submissions
 
@@ -246,6 +247,39 @@ def test_run_command_force_reprocesses_all(tmp_path: Path) -> None:
 
     assert rename_step["details"]["processed_submissions"] == 2
     assert rename_step["details"]["skipped_existing"] == 0
+
+
+def test_diff_submissions_generates_snippet_reports(tmp_path: Path) -> None:
+    dataset = _build_fake_blackboard_dataset(tmp_path)
+
+    rename_submissions(
+        submission_zip=str(dataset["bulk_zip"]),
+        reports_dir=str(dataset["reports_zip"]),
+        output_dir=str(dataset["output_dir"]),
+        return_summary=True,
+    )
+    normalise_submissions(
+        submissions_dir=str(dataset["output_dir"]),
+        starter_zip=str(dataset["starter_zip"]),
+    )
+
+    summary = diff_submissions(
+        submissions_dir=str(dataset["output_dir"]),
+        starter_zip=str(dataset["starter_zip"]),
+    )
+
+    assert summary.total_students == 2
+    assert summary.processed_students == 2
+    assert summary.errored_students == 0
+
+    student_report = dataset["output_dir"] / "John_Smith_(11111111)" / "code_diff.md"
+    assert student_report.is_file()
+    content = student_report.read_text(encoding="utf-8")
+    assert "Code Diff Report" in content
+    assert "Leaderboard.App/Program.cs" in content
+
+    summary_file = dataset["output_dir"] / "code_diff_summary.json"
+    assert summary_file.is_file()
 
 
 def test_normalise_requires_solution_file_and_structure_match(tmp_path: Path) -> None:

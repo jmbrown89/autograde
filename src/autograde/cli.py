@@ -14,6 +14,7 @@ except ImportError:
 
 from .core import AuditTrail
 from .runners import (
+    diff_submissions,
     normalise_submissions,
     rename_submissions,
     validate_submissions,
@@ -336,6 +337,11 @@ def normalise(input_arg, input_opt, starter, dry_run, limit, verbose):
     help="Enable verbose logging",
 )
 @click.option(
+    "--diff-report",
+    is_flag=True,
+    help="Generate per-student code diff reports against starter code",
+)
+@click.option(
     "--validate-config",
     type=click.Path(exists=True, dir_okay=False, path_type=Path),
     default=None,
@@ -354,6 +360,7 @@ def run(
     dry_run,
     limit,
     verbose,
+    diff_report,
     validate_config,
 ):
     """
@@ -384,6 +391,7 @@ def run(
         limit = int(limit)
     force = force or bool(_cfg_value(cfg, "run", "force"))
     dry_run = dry_run or bool(_cfg_value(cfg, "run", "dry_run"))
+    diff_report = diff_report or bool(_cfg_value(cfg, "diff", "enabled"))
     validate_config = (
         validate_config
         or _cfg_value(cfg, "validate", "config")
@@ -413,6 +421,10 @@ def run(
         reports = Path(reports)
     if starter is not None:
         starter = Path(starter)
+    if diff_report and starter is None:
+        raise click.UsageError(
+            "Diff reporting requires starter code. Provide --starter or sources.starter in --config."
+        )
     if validate_config is not None:
         validate_config = Path(validate_config)
 
@@ -436,6 +448,7 @@ def run(
             "inline_validate_steps": bool(inline_validate_config_data),
             "normalise_expected_root_entries": normalise_expected_root_entries,
             "normalise_required_root_patterns": normalise_required_root_patterns,
+            "diff_report": diff_report,
         },
     )
 
@@ -518,6 +531,32 @@ def run(
             },
         )
 
+        diff_summary = None
+        if diff_report:
+            diff_started = datetime.now(timezone.utc).isoformat()
+            diff_summary = diff_submissions(
+                submissions_dir=str(output_dir),
+                starter_zip=str(starter),
+                only_students=target_students,
+                limit=limit,
+            )
+            diff_finished = datetime.now(timezone.utc).isoformat()
+
+            audit.add_step(
+                name="diff",
+                status="success",
+                started_at=diff_started,
+                finished_at=diff_finished,
+                details={
+                    "total_students": diff_summary.total_students,
+                    "processed_students": diff_summary.processed_students,
+                    "errored_students": diff_summary.errored_students,
+                    "summary_file": str(
+                        Path(diff_summary.submissions_dir) / "code_diff_summary.json"
+                    ),
+                },
+            )
+
         validate_summary = None
         if validate_config is not None or inline_validate_config_data is not None:
             validate_started = datetime.now(timezone.utc).isoformat()
@@ -565,6 +604,9 @@ def run(
                 f" Validate passed: {validate_summary.passed_students}/"
                 f"{validate_summary.total_students}."
             )
+        diff_msg = ""
+        if diff_summary is not None:
+            diff_msg = f" Diff reports: {diff_summary.processed_students}."
         click.echo(
             click.style(
                 (
@@ -572,6 +614,7 @@ def run(
                     f"Rename processed: {rename_summary.processed_submissions}, "
                     f"skipped: {rename_summary.skipped_existing}. "
                     f"Normalise flattened: {normalise_summary.flattened_students}."
+                    f"{diff_msg}"
                     f"{validate_msg}\n"
                     f"Audit: {audit_file}"
                 ),
@@ -695,6 +738,78 @@ def validate(submissions_dir, config_file, force, limit, verbose):
         click.echo(
             click.style(f"✗ Validation failed: {e}", fg="red"), err=True
         )
+        if verbose:
+            import traceback
+
+            traceback.print_exc()
+        raise click.exceptions.Exit(1)
+
+
+@cli.command(short_help="Generate code diff reports against starter code")
+@click.option(
+    "-i",
+    "--input",
+    "submissions_dir",
+    type=click.Path(exists=True, file_okay=False, path_type=Path),
+    required=True,
+    help="Path to normalised submissions directory",
+)
+@click.option(
+    "-s",
+    "--starter",
+    "starter_zip",
+    type=click.Path(exists=True, dir_okay=False, path_type=Path),
+    required=True,
+    help="Path to starter code zip",
+)
+@click.option(
+    "-n",
+    "--limit",
+    type=click.IntRange(min=1),
+    default=None,
+    help="Diff only the first N student directories",
+)
+@click.option(
+    "-v",
+    "--verbose",
+    is_flag=True,
+    help="Enable verbose logging",
+)
+def diff(submissions_dir, starter_zip, limit, verbose):
+    """
+    Generate per-student code diffs against starter code.
+
+    For each student:
+    - compares text source files in code/ against starter zip contents
+    - writes a code_diff.md report with unified diff snippets
+
+    Also writes code_diff_summary.json at the submissions root.
+    """
+    _configure_logging(verbose)
+
+    try:
+        summary = diff_submissions(
+            submissions_dir=str(submissions_dir),
+            starter_zip=str(starter_zip),
+            limit=limit,
+        )
+        summary_file = Path(summary.submissions_dir) / "code_diff_summary.json"
+        click.echo(
+            click.style(
+                (
+                    "✓ Diff complete. "
+                    f"Processed: {summary.processed_students}, "
+                    f"errors: {summary.errored_students}.\n"
+                    f"Summary: {summary_file}"
+                ),
+                fg="green",
+            )
+        )
+    except FileNotFoundError as e:
+        click.echo(click.style(f"✗ Error: {e}", fg="red"), err=True)
+        raise click.exceptions.Exit(1)
+    except Exception as e:
+        click.echo(click.style(f"✗ Diff failed: {e}", fg="red"), err=True)
         if verbose:
             import traceback
 

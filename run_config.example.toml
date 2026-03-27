@@ -33,6 +33,11 @@ expected_root_entries = [
 # At least one of these must exist in the chosen root.
 required_root_patterns = ["*.sln", "*.slnx"]
 
+[diff]
+# When enabled, run generates per-student code_diff.md reports and
+# data/code_renamed/code_diff_summary.json.
+enabled = true
+
 [[steps]]
 name = "build"
 type = "command"
