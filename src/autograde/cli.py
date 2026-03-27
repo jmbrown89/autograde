@@ -14,6 +14,7 @@ except ImportError:
 
 from .core import AuditTrail
 from .runners import (
+    build_report,
     diff_submissions,
     normalise_submissions,
     rename_submissions,
@@ -355,6 +356,12 @@ def normalise(input_arg, input_opt, starter, dry_run, limit, verbose):
         "steps from --config"
     ),
 )
+@click.option(
+    "--report",
+    "build_cohort_report",
+    is_flag=True,
+    help="Build a cohort CSV report after the pipeline completes",
+)
 def run(
     code,
     run_config,
@@ -368,6 +375,7 @@ def run(
     diff_report,
     diff_include_glob,
     validate_config,
+    build_cohort_report,
 ):
     """
     Run the preprocessing pipeline with an audit trail.
@@ -398,6 +406,9 @@ def run(
     force = force or bool(_cfg_value(cfg, "run", "force"))
     dry_run = dry_run or bool(_cfg_value(cfg, "run", "dry_run"))
     diff_report = diff_report or bool(_cfg_value(cfg, "diff", "enabled"))
+    build_cohort_report = build_cohort_report or bool(
+        _cfg_value(cfg, "report", "enabled")
+    )
     diff_include_globs_cfg = _cfg_value(cfg, "diff", "include_globs")
     diff_include_globs = (
         list(diff_include_glob)
@@ -611,6 +622,21 @@ def run(
                 },
             )
 
+        report_summary = None
+        if build_cohort_report:
+            report_summary = build_report(submissions_dir=output_dir)
+            audit.add_step(
+                name="report",
+                status="success",
+                started_at=datetime.now(timezone.utc).isoformat(),
+                finished_at=datetime.now(timezone.utc).isoformat(),
+                details={
+                    "total_students": report_summary.total_students,
+                    "output_file": report_summary.output_file,
+                    "step_names": report_summary.step_names,
+                },
+            )
+
         audit_file = audit.finish(status="success")
         validate_msg = ""
         if validate_summary is not None:
@@ -621,6 +647,9 @@ def run(
         diff_msg = ""
         if diff_summary is not None:
             diff_msg = f" Diff reports: {diff_summary.processed_students}."
+        report_msg = ""
+        if report_summary is not None:
+            report_msg = f" Report: {report_summary.output_file}."
         click.echo(
             click.style(
                 (
@@ -629,7 +658,8 @@ def run(
                     f"skipped: {rename_summary.skipped_existing}. "
                     f"Normalise flattened: {normalise_summary.flattened_students}."
                     f"{diff_msg}"
-                    f"{validate_msg}\n"
+                    f"{validate_msg}"
+                    f"{report_msg}\n"
                     f"Audit: {audit_file}"
                 ),
                 fg="green",
@@ -830,6 +860,72 @@ def diff(submissions_dir, starter_zip, limit, include_glob, verbose):
         raise click.exceptions.Exit(1)
     except Exception as e:
         click.echo(click.style(f"✗ Diff failed: {e}", fg="red"), err=True)
+        if verbose:
+            import traceback
+
+            traceback.print_exc()
+        raise click.exceptions.Exit(1)
+
+
+@cli.command(short_help="Build cohort CSV report from pipeline results")
+@click.option(
+    "-i",
+    "--input",
+    "submissions_dir",
+    type=click.Path(exists=True, file_okay=False, path_type=Path),
+    required=True,
+    help="Path to submissions directory (output of rename/normalise/validate)",
+)
+@click.option(
+    "-o",
+    "--output",
+    type=click.Path(path_type=Path),
+    default=None,
+    help="Output CSV path (default: <submissions_dir>/cohort_report.csv)",
+)
+@click.option(
+    "-v",
+    "--verbose",
+    is_flag=True,
+    help="Enable verbose logging",
+)
+def report(submissions_dir, output, verbose):
+    """
+    Aggregate per-student pipeline results into a cohort CSV.
+
+    Reads (where present) from the submissions directory:
+    - normalise_summary.json  — per-student normalise status
+    - code_diff_summary.json  — per-student diff file counts
+    - <student>/validate_results.json — per-step pass/fail
+
+    Produces one row per student with columns:
+    student, normalise_status, validate_status, step:<name>...,
+    steps_passed, steps_failed, and diff_* columns if diff data is present.
+
+    Example:
+    \b
+        autograde report -i data/code_renamed
+        autograde report -i data/code_renamed -o results/cohort.csv
+    """
+    _configure_logging(verbose)
+
+    try:
+        summary = build_report(
+            submissions_dir=submissions_dir,
+            output_file=output,
+        )
+        step_detail = (
+            f", steps: {', '.join(summary.step_names)}" if summary.step_names else ""
+        )
+        click.echo(
+            click.style(
+                f"✓ Report written: {summary.output_file} "
+                f"({summary.total_students} students{step_detail})",
+                fg="green",
+            )
+        )
+    except Exception as e:
+        click.echo(click.style(f"✗ Report failed: {e}", fg="red"), err=True)
         if verbose:
             import traceback
 

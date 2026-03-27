@@ -1,5 +1,6 @@
 """Integration tests for rename/normalise/run pipeline using fake bulk submissions."""
 
+import csv
 import json
 import sys
 from pathlib import Path
@@ -13,6 +14,7 @@ from autograde.cli import cli
 from autograde.runners.diff import diff_submissions
 from autograde.runners.normalise import normalise_submissions
 from autograde.runners.rename import rename_submissions
+from autograde.runners.report import build_report
 
 
 def _write_zip(zip_path: Path, files: dict[str, str]) -> None:
@@ -379,3 +381,154 @@ def test_normalise_selects_valid_interior_root(tmp_path: Path) -> None:
     assert summary.results[0].status == "flattened"
     assert (code_dir / "Leaderboard.slnx").is_file()
     assert not outer.exists()
+
+
+# ---------------------------------------------------------------------------
+# Report tests
+# ---------------------------------------------------------------------------
+
+
+def _write_validate_results(student_dir: Path, steps: list[dict]) -> None:
+    """Write a minimal validate_results.json for a student."""
+    overall = "pass" if all(s["status"] == "pass" for s in steps) else "fail"
+    (student_dir / "validate_results.json").write_text(
+        json.dumps(
+            {
+                "student": student_dir.name,
+                "validated_at": "2026-03-27T00:00:00+00:00",
+                "status": overall,
+                "steps": steps,
+            }
+        ),
+        encoding="utf-8",
+    )
+
+
+def test_build_report_produces_csv_with_validate_columns(tmp_path: Path) -> None:
+    submissions_dir = tmp_path / "subs"
+    submissions_dir.mkdir()
+
+    student_a = submissions_dir / "Alice_Smith_(11111111)"
+    student_b = submissions_dir / "Bob_Jones_(22222222)"
+    student_a.mkdir()
+    student_b.mkdir()
+
+    _write_validate_results(
+        student_a,
+        [
+            {"name": "build", "status": "pass"},
+            {"name": "test", "status": "fail"},
+        ],
+    )
+    _write_validate_results(
+        student_b,
+        [
+            {"name": "build", "status": "pass"},
+            {"name": "test", "status": "pass"},
+        ],
+    )
+
+    # Write a minimal normalise_summary.json so normalise_status is populated.
+    (submissions_dir / "normalise_summary.json").write_text(
+        json.dumps(
+            {
+                "results": [
+                    {"student": "Alice_Smith_(11111111)", "status": "flattened"},
+                    {"student": "Bob_Jones_(22222222)", "status": "unchanged"},
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    summary = build_report(submissions_dir=submissions_dir)
+
+    assert summary.total_students == 2
+    assert summary.step_names == ["build", "test"]
+
+    csv_path = Path(summary.output_file)
+    assert csv_path.exists()
+    rows = list(csv.DictReader(csv_path.open(encoding="utf-8")))
+    assert len(rows) == 2
+
+    alice = next(r for r in rows if "Alice" in r["student"])
+    bob = next(r for r in rows if "Bob" in r["student"])
+
+    assert alice["normalise_status"] == "flattened"
+    assert alice["validate_status"] == "fail"
+    assert alice["step:build"] == "pass"
+    assert alice["step:test"] == "fail"
+    assert alice["steps_passed"] == "1"
+    assert alice["steps_failed"] == "1"
+
+    assert bob["validate_status"] == "pass"
+    assert bob["step:test"] == "pass"
+    assert bob["steps_passed"] == "2"
+
+
+def test_build_report_includes_diff_columns_when_diff_summary_present(
+    tmp_path: Path,
+) -> None:
+    submissions_dir = tmp_path / "subs"
+    submissions_dir.mkdir()
+
+    student_a = submissions_dir / "Alice_Smith_(11111111)"
+    student_b = submissions_dir / "Bob_Jones_(22222222)"
+    student_a.mkdir()
+    student_b.mkdir()
+
+    (submissions_dir / "code_diff_summary.json").write_text(
+        json.dumps(
+            {
+                "results": [
+                    {
+                        "student": "Alice_Smith_(11111111)",
+                        "status": "success",
+                        "added_files": 1,
+                        "modified_files": 3,
+                        "removed_files": 0,
+                        "changed_files": 4,
+                    },
+                    {
+                        "student": "Bob_Jones_(22222222)",
+                        "status": "success",
+                        "added_files": 0,
+                        "modified_files": 1,
+                        "removed_files": 0,
+                        "changed_files": 1,
+                    },
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    summary = build_report(submissions_dir=submissions_dir)
+
+    csv_path = Path(summary.output_file)
+    rows = list(csv.DictReader(csv_path.open(encoding="utf-8")))
+    assert len(rows) == 2
+
+    alice = next(r for r in rows if "Alice" in r["student"])
+    assert alice["diff_changed"] == "4"
+    assert alice["diff_modified"] == "3"
+    assert "diff_added" in alice
+
+    bob = next(r for r in rows if "Bob" in r["student"])
+    assert bob["diff_changed"] == "1"
+
+
+def test_report_cli_command(tmp_path: Path) -> None:
+    submissions_dir = tmp_path / "subs"
+    submissions_dir.mkdir()
+
+    student = submissions_dir / "Alice_Smith_(11111111)"
+    student.mkdir()
+    _write_validate_results(student, [{"name": "build", "status": "pass"}])
+
+    runner = CliRunner()
+    result = runner.invoke(cli, ["report", "-i", str(submissions_dir)])
+
+    assert result.exit_code == 0, result.output
+    assert "cohort_report.csv" in result.output
+    assert (submissions_dir / "cohort_report.csv").exists()

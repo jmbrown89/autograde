@@ -40,6 +40,11 @@ enabled = true
 # Optional: only diff matching files, e.g. C# source only.
 include_globs = ["*.cs"]
 
+[report]
+# When enabled, generates cohort_report.csv in the output directory after
+# all other pipeline stages complete.
+enabled = true
+
 [[steps]]
 name = "build"
 type = "command"
