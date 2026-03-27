@@ -348,16 +348,16 @@ def test_normalise_requires_solution_file_and_structure_match(tmp_path: Path) ->
 
 
 def test_normalise_selects_valid_interior_root(tmp_path: Path) -> None:
-    submissions_dir = tmp_path / "code_renamed"
-    code_dir = submissions_dir / "Jane_Doe_(22222222)" / "code"
-    outer = code_dir / "OuterWrapper"
-    inner = outer / "cmp1140-2526-assessment-item-1-leaderboard-application-CMP1140-LeaderboardStarter-master"
+    submissions_dir = tmp_path / "subs"
+    code_dir = submissions_dir / "Jane" / "code"
+    outer = code_dir / "O"
+    inner = outer / "short-starter"
     inner.mkdir(parents=True)
 
-    (inner / "Directory.Build.props").write_text("<Project />", encoding="utf-8")
-    (inner / "Leaderboard.slnx").write_text("solution", encoding="utf-8")
-    (inner / "Leaderboard.App").mkdir()
-    (inner / "Leaderboard.App" / "Program.cs").write_text(
+    (inner / "props").write_text("<Project />", encoding="utf-8")
+    (inner / "main.slnx").write_text("solution", encoding="utf-8")
+    (inner / "App").mkdir()
+    (inner / "App" / "main.cs").write_text(
         "class Program {}", encoding="utf-8"
     )
 
@@ -365,9 +365,9 @@ def test_normalise_selects_valid_interior_root(tmp_path: Path) -> None:
     _write_zip(
         starter_zip,
         {
-            "CMP1140-LeaderboardStarter-master/Directory.Build.props": "<Project />",
-            "CMP1140-LeaderboardStarter-master/Leaderboard.slnx": "solution",
-            "CMP1140-LeaderboardStarter-master/Leaderboard.App/Program.cs": "class Program {}",
+            "short-starter/props": "<Project />",
+            "short-starter/main.slnx": "solution",
+            "short-starter/App/main.cs": "class Program {}",
         },
     )
 
@@ -379,7 +379,7 @@ def test_normalise_selects_valid_interior_root(tmp_path: Path) -> None:
     assert summary.total_students == 1
     assert summary.flattened_students == 1
     assert summary.results[0].status == "flattened"
-    assert (code_dir / "Leaderboard.slnx").is_file()
+    assert (code_dir / "main.slnx").is_file()
     assert not outer.exists()
 
 

@@ -18,6 +18,8 @@ setuptools.setup(
     install_requires=[
         'click>=7.0',
         'tqdm>=4.40',
+        'markdown',
+        'pdfkit',
     ],
     entry_points={
         'console_scripts': [

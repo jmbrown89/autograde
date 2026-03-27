@@ -321,13 +321,16 @@ class SubmissionDiffer:
 def _md_to_pdf(md_path, pdf_path):
     try:
         import markdown
-        from weasyprint import HTML
+        import pdfkit
     except ImportError:
-        print("✗ PDF generation requires 'markdown' and 'weasyprint'. Install with: pip install markdown weasyprint")
+        print("✗ PDF generation requires 'markdown' and 'pdfkit'. Install with: pip install markdown pdfkit\nAlso install wkhtmltopdf from https://wkhtmltopdf.org/downloads.html and ensure it is in your PATH.")
         return
     text = Path(md_path).read_text(encoding="utf-8")
     html = markdown.markdown(text, extensions=["fenced_code", "codehilite"])
-    HTML(string=html, base_url=str(Path(md_path).parent)).write_pdf(str(pdf_path))
+    try:
+        pdfkit.from_string(html, str(pdf_path))
+    except OSError as e:
+        print(f"✗ PDF generation failed: {e}\nMake sure wkhtmltopdf is installed and in your PATH.")
 
 def diff_submissions(
     submissions_dir: str,
