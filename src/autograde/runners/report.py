@@ -116,14 +116,10 @@ def build_report(
                 if name not in all_step_names:
                     all_step_names.append(name)
             row.steps_passed = sum(
-                1
-                for s in validate_data.get("steps", [])
-                if s.get("status") == "pass"
+                1 for s in validate_data.get("steps", []) if s.get("status") == "pass"
             )
             row.steps_failed = sum(
-                1
-                for s in validate_data.get("steps", [])
-                if s.get("status") != "pass"
+                1 for s in validate_data.get("steps", []) if s.get("status") != "pass"
             )
 
         rows.append(row)

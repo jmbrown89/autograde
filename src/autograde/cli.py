@@ -33,7 +33,6 @@ def _configure_logging(verbose: bool) -> None:
     )
 
 
-
 def _load_config(config_path: Path) -> dict:
     """Load config and rebase all file/dir paths to be relative to config file location."""
     suffix = config_path.suffix.lower()
@@ -461,9 +460,7 @@ def run(
         if candidate_steps is not None:
             inline_validate_config_data = {"steps": candidate_steps}
             if inline_validate_working_dir is not None:
-                inline_validate_config_data["working_dir"] = (
-                    inline_validate_working_dir
-                )
+                inline_validate_config_data["working_dir"] = inline_validate_working_dir
 
     if code is None:
         raise click.UsageError(
@@ -648,8 +645,7 @@ def run(
                     "errored_students": validate_summary.errored_students,
                     "skipped_students": validate_summary.skipped_students,
                     "summary_file": str(
-                        Path(validate_summary.submissions_dir)
-                        / "validate_summary.json"
+                        Path(validate_summary.submissions_dir) / "validate_summary.json"
                     ),
                 },
             )
@@ -811,9 +807,7 @@ def validate(submissions_dir, config_file, force, limit, verbose):
         click.echo(click.style(f"✗ Error: {e}", fg="red"), err=True)
         raise click.exceptions.Exit(1)
     except Exception as e:
-        click.echo(
-            click.style(f"✗ Validation failed: {e}", fg="red"), err=True
-        )
+        click.echo(click.style(f"✗ Validation failed: {e}", fg="red"), err=True)
         if verbose:
             import traceback
 

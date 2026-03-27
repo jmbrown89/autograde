@@ -70,7 +70,9 @@ class DiffSummary:
 class SubmissionDiffer:
     """Compare normalized student code trees against starter code."""
 
-    def __init__(self, starter_zip: Path, include_globs: Optional[List[str]] = None) -> None:
+    def __init__(
+        self, starter_zip: Path, include_globs: Optional[List[str]] = None
+    ) -> None:
         self.starter_zip = Path(starter_zip)
         self.include_globs = include_globs
         self.starter_files = self._load_starter_files(self.starter_zip)
@@ -95,7 +97,9 @@ class SubmissionDiffer:
         results: List[StudentDiffResult] = []
         errored = 0
 
-        for student_dir in tqdm(student_dirs, desc="Diffing submissions", unit="student"):
+        for student_dir in tqdm(
+            student_dirs, desc="Diffing submissions", unit="student"
+        ):
             try:
                 result = self._diff_student(student_dir)
             except Exception as exc:
@@ -217,7 +221,10 @@ class SubmissionDiffer:
         if not self.include_globs:
             return True
         name = Path(rel).name
-        return any(fnmatch(rel, pattern) or fnmatch(name, pattern) for pattern in self.include_globs)
+        return any(
+            fnmatch(rel, pattern) or fnmatch(name, pattern)
+            for pattern in self.include_globs
+        )
 
     @staticmethod
     def _decode_text(data: bytes, rel: str) -> Optional[str]:
@@ -271,10 +278,14 @@ class SubmissionDiffer:
                 diff_lines.append("\n... diff truncated ...\n")
 
             insertions = sum(
-                1 for line in diff_lines if line.startswith("+") and not line.startswith("+++")
+                1
+                for line in diff_lines
+                if line.startswith("+") and not line.startswith("+++")
             )
             deletions = sum(
-                1 for line in diff_lines if line.startswith("-") and not line.startswith("---")
+                1
+                for line in diff_lines
+                if line.startswith("-") and not line.startswith("---")
             )
 
             results.append(
@@ -290,7 +301,9 @@ class SubmissionDiffer:
         return results
 
     @staticmethod
-    def _write_report(report_path: Path, student: str, diffs: List[DiffFileResult]) -> None:
+    def _write_report(
+        report_path: Path, student: str, diffs: List[DiffFileResult]
+    ) -> None:
         lines: List[str] = []
         lines.append(f"# Code Diff Report: {student}\n")
 
@@ -308,7 +321,9 @@ class SubmissionDiffer:
         else:
             for diff in diffs:
                 lines.append(f"## {diff.path} ({diff.status})")
-                lines.append(f"Insertions: {diff.insertions}, Deletions: {diff.deletions}\n")
+                lines.append(
+                    f"Insertions: {diff.insertions}, Deletions: {diff.deletions}\n"
+                )
                 lines.append("```diff")
                 lines.append(diff.snippet.rstrip("\n"))
                 lines.append("```")
@@ -317,20 +332,24 @@ class SubmissionDiffer:
         report_path.write_text("\n".join(lines), encoding="utf-8")
 
 
-
 def _md_to_pdf(md_path, pdf_path):
     try:
         import markdown
         import pdfkit
     except ImportError:
-        print("✗ PDF generation requires 'markdown' and 'pdfkit'. Install with: pip install markdown pdfkit\nAlso install wkhtmltopdf from https://wkhtmltopdf.org/downloads.html and ensure it is in your PATH.")
+        print(
+            "✗ PDF generation requires 'markdown' and 'pdfkit'. Install with: pip install markdown pdfkit\nAlso install wkhtmltopdf from https://wkhtmltopdf.org/downloads.html and ensure it is in your PATH."
+        )
         return
     text = Path(md_path).read_text(encoding="utf-8")
     html = markdown.markdown(text, extensions=["fenced_code", "codehilite"])
     try:
         pdfkit.from_string(html, str(pdf_path))
     except OSError as e:
-        print(f"✗ PDF generation failed: {e}\nMake sure wkhtmltopdf is installed and in your PATH.")
+        print(
+            f"✗ PDF generation failed: {e}\nMake sure wkhtmltopdf is installed and in your PATH."
+        )
+
 
 def diff_submissions(
     submissions_dir: str,

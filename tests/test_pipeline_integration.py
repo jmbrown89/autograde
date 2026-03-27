@@ -357,9 +357,7 @@ def test_normalise_selects_valid_interior_root(tmp_path: Path) -> None:
     (inner / "props").write_text("<Project />", encoding="utf-8")
     (inner / "main.slnx").write_text("solution", encoding="utf-8")
     (inner / "App").mkdir()
-    (inner / "App" / "main.cs").write_text(
-        "class Program {}", encoding="utf-8"
-    )
+    (inner / "App" / "main.cs").write_text("class Program {}", encoding="utf-8")
 
     starter_zip = tmp_path / "starter.zip"
     _write_zip(

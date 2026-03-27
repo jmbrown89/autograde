@@ -87,7 +87,11 @@ class SubmissionNormaliser:
             )
 
         student_dirs = sorted(
-            [p for p in submissions_dir.iterdir() if p.is_dir() and not p.name.startswith(".")]
+            [
+                p
+                for p in submissions_dir.iterdir()
+                if p.is_dir() and not p.name.startswith(".")
+            ]
         )
         if only_students is not None:
             student_dirs = [p for p in student_dirs if p.name in only_students]
@@ -225,7 +229,11 @@ class SubmissionNormaliser:
         top_level_files = [p for p in top_level_entries if p.is_file()]
 
         # Common case without starter expectations: unwrap one wrapper directory.
-        if len(top_level_dirs) == 1 and not top_level_files and not self.expected_root_entries:
+        if (
+            len(top_level_dirs) == 1
+            and not top_level_files
+            and not self.expected_root_entries
+        ):
             return top_level_dirs[0]
 
         if not self.expected_root_entries:
@@ -282,7 +290,9 @@ class SubmissionNormaliser:
         entries.difference_update(_NOISE_FILES)
 
         match_count = len(entries.intersection(self.expected_root_entries))
-        required_matches = max(1, int(len(self.expected_root_entries) * _STRUCTURE_MATCH_RATIO))
+        required_matches = max(
+            1, int(len(self.expected_root_entries) * _STRUCTURE_MATCH_RATIO)
+        )
         return match_count >= required_matches
 
     def _has_solution_file(self, candidate: Path) -> bool:

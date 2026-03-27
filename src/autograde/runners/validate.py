@@ -179,7 +179,9 @@ def _run_step(step: ValidationStepConfig, cwd: Path, config_dir: Path) -> StepRe
         if step.type == "diff":
             if not step.expected:
                 status = "error"
-                stderr = (stderr + "\nNo 'expected' file specified for diff step.").lstrip()
+                stderr = (
+                    stderr + "\nNo 'expected' file specified for diff step."
+                ).lstrip()
             else:
                 expected_path = _resolve_expected(step.expected, config_dir, run_dir)
                 if expected_path is None:
@@ -209,7 +211,9 @@ def _run_step(step: ValidationStepConfig, cwd: Path, config_dir: Path) -> StepRe
     except subprocess.TimeoutExpired as exc:
         duration = time.monotonic() - start
         stdout = exc.stdout or ""
-        stderr = ((exc.stderr or "") + f"\nStep timed out after {step.timeout}s").lstrip()
+        stderr = (
+            (exc.stderr or "") + f"\nStep timed out after {step.timeout}s"
+        ).lstrip()
         status = "timeout"
 
     except Exception as exc:
@@ -248,7 +252,9 @@ class SubmissionValidator:
         if not code_dir.exists():
             code_dir = student_dir
 
-        cwd = code_dir / self.config.working_dir if self.config.working_dir else code_dir
+        cwd = (
+            code_dir / self.config.working_dir if self.config.working_dir else code_dir
+        )
 
         step_results: List[StepResult] = []
         overall_status = "pass"
@@ -308,10 +314,14 @@ class SubmissionValidator:
                     with open(results_file) as fh:
                         existing = json.load(fh)
                     steps_passed = sum(
-                        1 for s in existing.get("steps", []) if s.get("status") == "pass"
+                        1
+                        for s in existing.get("steps", [])
+                        if s.get("status") == "pass"
                     )
                     steps_failed = sum(
-                        1 for s in existing.get("steps", []) if s.get("status") != "pass"
+                        1
+                        for s in existing.get("steps", [])
+                        if s.get("status") != "pass"
                     )
                     summary_entries.append(
                         ValidationSummaryEntry(
