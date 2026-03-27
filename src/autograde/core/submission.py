@@ -1,8 +1,10 @@
 """Submission metadata parsing and handling"""
 
-from pathlib import Path
 from collections import defaultdict
-from typing import Dict, List, Optional
+from pathlib import Path
+from typing import DefaultDict, List, Union
+
+PathLike = Union[str, Path]
 
 
 class SubmissionMetadata:
@@ -45,7 +47,7 @@ class SubmissionMetadata:
         return f"SubmissionMetadata({self.name}, {self.student_id})"
 
 
-def parse_blackboard_txt(txt_file: Path) -> SubmissionMetadata:
+def parse_blackboard_txt(txt_file: PathLike) -> SubmissionMetadata:
     """
     Parse a Blackboard submission metadata txt file.
 
@@ -65,19 +67,19 @@ def parse_blackboard_txt(txt_file: Path) -> SubmissionMetadata:
         ValueError: If required fields are missing or file format is invalid
     """
     txt_file = Path(txt_file)
-    student_data = defaultdict(list)
+    student_data: DefaultDict[str, List[str]] = defaultdict(list)
 
     # Extract student ID from filename (format: "Assignment_StudentID_timestamp.txt")
     try:
-        student_id = txt_file.name.split("_")[1]
-    except IndexError:
+        _, student_id, _ = txt_file.name.split("_", 2)
+    except ValueError as e:
         raise ValueError(
             f"Invalid txt filename format: {txt_file.name}. Expected: Assignment_StudentID_*.txt"
-        )
+        ) from e
 
     # Parse key-value pairs from file
     with open(txt_file, "r", encoding="utf-8") as f:
-        for line in f.readlines():
+        for line in f:
             line = line.strip()
             if ": " not in line:
                 continue
@@ -88,10 +90,7 @@ def parse_blackboard_txt(txt_file: Path) -> SubmissionMetadata:
             if key not in SubmissionMetadata.KEYS:
                 continue
 
-            if key == "Filename":
-                student_data[key].append(value)
-            else:
-                student_data[key].append(value)
+            student_data[key].append(value)
 
     # Extract and validate required fields
     try:
@@ -99,7 +98,7 @@ def parse_blackboard_txt(txt_file: Path) -> SubmissionMetadata:
         date = student_data["Date Submitted"][0]
         filenames = student_data["Filename"]
     except (KeyError, IndexError) as e:
-        raise ValueError(f"Missing required fields in {txt_file.name}: {e}")
+        raise ValueError(f"Missing required fields in {txt_file.name}: {e}") from e
 
     if not filenames:
         raise ValueError(f"No filenames found in {txt_file.name}")

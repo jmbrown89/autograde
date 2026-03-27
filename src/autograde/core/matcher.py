@@ -1,12 +1,14 @@
 """Student name and report matching utilities"""
 
-from pathlib import Path
-from typing import List, Optional, Tuple
-from difflib import SequenceMatcher
 import logging
+from difflib import SequenceMatcher
+from pathlib import Path
+from typing import List, Optional, Sequence, Tuple, Union
 
 
 logger = logging.getLogger(__name__)
+
+PathLike = Union[str, Path]
 
 
 class NameMatcher:
@@ -33,7 +35,7 @@ class NameMatcher:
         self,
         first_name: str,
         last_name: str,
-        report_files: List[Path],
+        report_files: Sequence[Path],
         verbose: bool = False,
     ) -> Optional[Path]:
         """
@@ -55,7 +57,7 @@ class NameMatcher:
         if verbose:
             logger.debug(f"Searching for report: {first_name} {last_name}")
 
-        candidates = []
+        candidates: List[Path] = []
 
         # Strategy 1: Try exact name matching (case-insensitive)
         exact_matches = self._exact_match(first_name, last_name, report_files)
@@ -78,7 +80,7 @@ class NameMatcher:
                     f"Multiple candidates found for {first_name} {last_name}: "
                     f"{[c.name for c in candidates]}"
                 )
-            return candidates[0]  # Return first candidate
+            return sorted(candidates, key=lambda p: p.name.lower())[0]
         else:
             if verbose:
                 logger.warning(
@@ -87,10 +89,10 @@ class NameMatcher:
             return None
 
     def _exact_match(
-        self, first_name: str, last_name: str, report_files: List[Path]
+        self, first_name: str, last_name: str, report_files: Sequence[Path]
     ) -> List[Path]:
         """Exact match (case-insensitive) against report filenames"""
-        matches = []
+        matches: List[Path] = []
         first_lower = first_name.lower()
         last_lower = last_name.lower()
 
@@ -143,10 +145,10 @@ class NameMatcher:
         return matches
 
     def _fuzzy_match(
-        self, first_name: str, last_name: str, report_files: List[Path]
+        self, first_name: str, last_name: str, report_files: Sequence[Path]
     ) -> List[Path]:
         """Fuzzy match using sequence similarity"""
-        matches = []
+        matches: List[Tuple[Path, float]] = []
         search_name = f"{first_name} {last_name}".lower()
 
         for pdf in report_files:
@@ -166,14 +168,14 @@ class NameMatcher:
         return [m[0] for m in matches]
 
     @staticmethod
-    def parse_pdf_metadata(pdf_path: Path) -> Tuple[Optional[str], Optional[str]]:
+    def parse_pdf_metadata(pdf_path: PathLike) -> Tuple[Optional[str], Optional[str]]:
         """
         Attempt to extract student name from PDF filename.
 
         Returns:
             Tuple of (first_name, last_name) or (None, None) if parsing fails
         """
-        filename = pdf_path.stem
+        filename = Path(pdf_path).stem
 
         # Try format: "StudentID - FirstName LastName Suffix"
         try:

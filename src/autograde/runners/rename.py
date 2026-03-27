@@ -1,11 +1,12 @@
 """Rename and organize Blackboard bulk submissions"""
 
 import logging
-from pathlib import Path
-from zipfile import ZipFile, BadZipFile
 from shutil import copy, rmtree
+from pathlib import Path
+from typing import List, Optional, Set, Tuple
+from zipfile import BadZipFile, ZipFile
+
 from tqdm import tqdm
-from typing import Optional, Set
 
 from ..core.submission import parse_blackboard_txt
 from ..core.matcher import NameMatcher
@@ -28,8 +29,6 @@ class SubmissionRenamer:
     def __init__(self, verbose: bool = False):
         self.verbose = verbose
         self.matcher = NameMatcher()
-        if verbose:
-            logging.basicConfig(level=logging.DEBUG)
 
     def rename_all(
         self,
@@ -84,28 +83,7 @@ class SubmissionRenamer:
         logger.info(f"Organizing submissions to: {output_dir}")
 
         # Load reports if provided
-        reports = []
-        tmp_reports_dir = None
-        if reports_dir:
-            reports_dir = Path(reports_dir)
-            if reports_dir.suffix.lower() == ".zip":
-                # Extract reports from zip
-                tmp_reports_dir = submission_zip.parent / f".{reports_dir.stem}_reports_tmp"
-                if tmp_reports_dir.is_dir():
-                    rmtree(tmp_reports_dir)
-                logger.info(f"Extracting reports from zip: {reports_dir}")
-                try:
-                    with ZipFile(reports_dir, "r") as rz:
-                        rz.extractall(tmp_reports_dir)
-                    reports = list(tmp_reports_dir.rglob("*.pdf"))
-                    logger.info(f"Found {len(reports)} report files")
-                except BadZipFile as e:
-                    logger.warning(f"Unable to extract reports zip: {e}")
-            elif reports_dir.is_dir():
-                reports = list(reports_dir.rglob("*.pdf"))
-                logger.info(f"Found {len(reports)} report files")
-            else:
-                logger.warning(f"Reports path not found: {reports_dir}")
+        reports, tmp_reports_dir = self._collect_reports(reports_dir, submission_zip.parent)
 
         # Find and process txt metadata files
         txt_files = list(tmp_dir.glob("*.txt"))
@@ -133,9 +111,11 @@ class SubmissionRenamer:
         # Report results
         logger.info(f"Processing complete. Output: {output_dir}")
         if errors:
-            logger.warning(f"Errors occurred with {len(errors)} submissions:")
-            for error in sorted(errors):
-                logger.warning(f"  - {error}")
+            logger.warning(
+                "Processing completed with %d submission errors; "
+                "see per-student errors.txt files for details.",
+                len(errors),
+            )
 
         return output_dir
 
@@ -144,7 +124,7 @@ class SubmissionRenamer:
         txt_file: Path,
         submission_dir: Path,
         output_dir: Path,
-        reports: list,
+        reports: List[Path],
         errors: Set[str],
     ) -> None:
         """
@@ -221,6 +201,41 @@ class SubmissionRenamer:
         error_file = student_dir / "errors.txt"
         with open(error_file, "a+", encoding="utf-8") as f:
             f.write(error_msg + "\n")
+
+    @staticmethod
+    def _collect_reports(
+        reports_dir: Optional[Path],
+        scratch_parent: Path,
+    ) -> Tuple[List[Path], Optional[Path]]:
+        """Load reports from a directory or extract them from a zip."""
+        if not reports_dir:
+            return [], None
+
+        reports_path = Path(reports_dir)
+        if reports_path.suffix.lower() == ".zip":
+            tmp_reports_dir = scratch_parent / f".{reports_path.stem}_reports_tmp"
+            if tmp_reports_dir.is_dir():
+                rmtree(tmp_reports_dir)
+
+            logger.info(f"Extracting reports from zip: {reports_path}")
+            try:
+                with ZipFile(reports_path, "r") as report_zip:
+                    report_zip.extractall(tmp_reports_dir)
+            except BadZipFile as e:
+                logger.warning(f"Unable to extract reports zip: {e}")
+                return [], None
+
+            reports = list(tmp_reports_dir.rglob("*.pdf"))
+            logger.info(f"Found {len(reports)} report files")
+            return reports, tmp_reports_dir
+
+        if reports_path.is_dir():
+            reports = list(reports_path.rglob("*.pdf"))
+            logger.info(f"Found {len(reports)} report files")
+            return reports, None
+
+        logger.warning(f"Reports path not found: {reports_path}")
+        return [], None
 
 
 def rename_submissions(

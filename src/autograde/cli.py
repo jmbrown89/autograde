@@ -4,13 +4,17 @@ import click
 import logging
 from pathlib import Path
 
-from .runners.rename import rename_submissions
+from .runners import normalise_submissions, rename_submissions
 
-# Configure logging
-logging.basicConfig(
-    level=logging.INFO,
-    format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
-)
+
+def _configure_logging(verbose: bool) -> None:
+    """Configure logging verbosity for CLI execution."""
+    level = logging.INFO if verbose else logging.WARNING
+    logging.basicConfig(
+        level=level,
+        format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
+        force=True,
+    )
 
 
 @click.group()
@@ -28,8 +32,17 @@ def cli():
     short_help="Organize bulk Blackboard submissions and match reports"
 )
 @click.argument(
-    "submission_zip",
+    "code_arg",
+    required=False,
     type=click.Path(exists=True, path_type=Path),
+)
+@click.option(
+    "-c",
+    "--code",
+    "code_opt",
+    type=click.Path(exists=True, path_type=Path),
+    default=None,
+    help="Path to Blackboard bulk code submission ZIP",
 )
 @click.option(
     "-o",
@@ -56,7 +69,7 @@ def cli():
     is_flag=True,
     help="Enable verbose logging",
 )
-def rename(submission_zip, output, reports, no_cleanup, verbose):
+def rename(code_arg, code_opt, output, reports, no_cleanup, verbose):
     """
     Organize bulk Blackboard submissions by student name.
 
@@ -79,11 +92,20 @@ def rename(submission_zip, output, reports, no_cleanup, verbose):
 
     Example:
     \b
+        autograde rename -c submissions.zip -r reports_dir/ -v
         autograde rename submissions.zip -r reports_dir/ -v
     """
+    code_zip = code_opt or code_arg
+    if code_zip is None:
+        raise click.UsageError(
+            "Missing code zip. Provide either --code/-c or CODE_ARG."
+        )
+
+    _configure_logging(verbose)
+
     try:
         output_path = rename_submissions(
-            str(submission_zip),
+            str(code_zip),
             reports_dir=str(reports) if reports else None,
             output_dir=str(output) if output else None,
             cleanup=not no_cleanup,
@@ -99,6 +121,96 @@ def rename(submission_zip, output, reports, no_cleanup, verbose):
         click.echo(
             click.style(f"✗ Error processing submissions: {e}", fg="red"), err=True
         )
+        if verbose:
+            import traceback
+            traceback.print_exc()
+        raise click.Exit(1)
+
+
+@cli.command(short_help="Normalise nested submission directory structures")
+@click.argument(
+    "input_arg",
+    required=False,
+    type=click.Path(exists=True, path_type=Path),
+)
+@click.option(
+    "-i",
+    "--input",
+    "input_opt",
+    type=click.Path(exists=True, path_type=Path),
+    default=None,
+    help="Path to renamed submissions directory (e.g. data/code_renamed)",
+)
+@click.option(
+    "-s",
+    "--starter",
+    type=click.Path(exists=True, path_type=Path),
+    default=None,
+    help="Optional starter code zip used to match expected project root",
+)
+@click.option(
+    "--dry-run",
+    is_flag=True,
+    help="Analyse and report changes without modifying files",
+)
+@click.option(
+    "-v",
+    "--verbose",
+    is_flag=True,
+    help="Enable verbose logging",
+)
+def normalise(input_arg, input_opt, starter, dry_run, verbose):
+    """
+    Normalise student code directory roots for consistency.
+
+    This command:
+    1. Removes common archive noise (__MACOSX, .DS_Store)
+    2. Flattens wrapper directories under each student's code directory
+    3. Uses starter code structure (if supplied) to pick the best project root
+    4. Writes a summary JSON report in the submissions directory
+
+    Example:
+    \b
+        autograde normalise -i data/code_renamed -s data/CMP1140-LeaderboardStarter-master.zip
+        autograde normalise --input data/code_renamed --dry-run
+    """
+    submissions_dir = input_opt or input_arg
+    if submissions_dir is None:
+        raise click.UsageError(
+            "Missing submissions directory. Provide either --input/-i or INPUT_ARG."
+        )
+
+    _configure_logging(verbose)
+
+    try:
+        summary = normalise_submissions(
+            submissions_dir=str(submissions_dir),
+            starter_zip=str(starter) if starter else None,
+            dry_run=dry_run,
+        )
+        summary_file = (
+            Path(summary.submissions_dir) / "normalise_summary.dryrun.json"
+            if summary.dry_run
+            else Path(summary.submissions_dir) / "normalise_summary.json"
+        )
+        click.echo(
+            click.style(
+                (
+                    "✓ Success! Normalised "
+                    f"{summary.total_students} submissions "
+                    f"(flattened: {summary.flattened_students}, "
+                    f"unchanged: {summary.unchanged_students}, "
+                    f"errors: {summary.errored_students}).\n"
+                    f"Summary: {summary_file}"
+                ),
+                fg="green",
+            )
+        )
+    except FileNotFoundError as e:
+        click.echo(click.style(f"✗ Error: {e}", fg="red"), err=True)
+        raise click.Exit(1)
+    except Exception as e:
+        click.echo(click.style(f"✗ Error normalising submissions: {e}", fg="red"), err=True)
         if verbose:
             import traceback
             traceback.print_exc()
