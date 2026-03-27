@@ -45,7 +45,7 @@ class SubmissionRenamer:
             submission_zip: Path to Blackboard bulk download zip
             output_dir: Directory to output renamed submissions.
                        Defaults to same parent as zip with "_renamed" suffix
-            reports_dir: Optional directory containing student reports (PDFs)
+            reports_dir: Optional directory or zip file containing student reports (PDFs)
             cleanup: Remove temporary extraction directory after processing
 
         Returns:
@@ -85,13 +85,27 @@ class SubmissionRenamer:
 
         # Load reports if provided
         reports = []
+        tmp_reports_dir = None
         if reports_dir:
             reports_dir = Path(reports_dir)
-            if reports_dir.exists():
-                reports = list(reports_dir.glob("*.pdf"))
+            if reports_dir.suffix.lower() == ".zip":
+                # Extract reports from zip
+                tmp_reports_dir = submission_zip.parent / f".{reports_dir.stem}_reports_tmp"
+                if tmp_reports_dir.is_dir():
+                    rmtree(tmp_reports_dir)
+                logger.info(f"Extracting reports from zip: {reports_dir}")
+                try:
+                    with ZipFile(reports_dir, "r") as rz:
+                        rz.extractall(tmp_reports_dir)
+                    reports = list(tmp_reports_dir.rglob("*.pdf"))
+                    logger.info(f"Found {len(reports)} report files")
+                except BadZipFile as e:
+                    logger.warning(f"Unable to extract reports zip: {e}")
+            elif reports_dir.is_dir():
+                reports = list(reports_dir.rglob("*.pdf"))
                 logger.info(f"Found {len(reports)} report files")
             else:
-                logger.warning(f"Reports directory not found: {reports_dir}")
+                logger.warning(f"Reports path not found: {reports_dir}")
 
         # Find and process txt metadata files
         txt_files = list(tmp_dir.glob("*.txt"))
@@ -112,6 +126,9 @@ class SubmissionRenamer:
         if cleanup:
             logger.info("Cleaning up temporary directory")
             rmtree(tmp_dir)
+            if tmp_reports_dir and tmp_reports_dir.is_dir():
+                logger.info("Cleaning up temporary reports directory")
+                rmtree(tmp_reports_dir)
 
         # Report results
         logger.info(f"Processing complete. Output: {output_dir}")

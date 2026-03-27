@@ -43,7 +43,7 @@ def cli():
     "--reports",
     type=click.Path(exists=True, path_type=Path),
     default=None,
-    help="Directory containing student reports (PDFs)",
+    help="Directory or ZIP file containing student reports (PDFs)",
 )
 @click.option(
     "--no-cleanup",
