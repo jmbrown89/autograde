@@ -37,6 +37,8 @@ required_root_patterns = ["*.sln", "*.slnx"]
 # When enabled, run generates per-student code_diff.md reports and
 # data/code_renamed/code_diff_summary.json.
 enabled = true
+# Optional: only diff matching files, e.g. C# source only.
+include_globs = ["*.cs"]
 
 [[steps]]
 name = "build"

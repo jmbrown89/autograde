@@ -342,6 +342,11 @@ def normalise(input_arg, input_opt, starter, dry_run, limit, verbose):
     help="Generate per-student code diff reports against starter code",
 )
 @click.option(
+    "--diff-include-glob",
+    multiple=True,
+    help="Glob pattern for files included in diff reports (repeatable)",
+)
+@click.option(
     "--validate-config",
     type=click.Path(exists=True, dir_okay=False, path_type=Path),
     default=None,
@@ -361,6 +366,7 @@ def run(
     limit,
     verbose,
     diff_report,
+    diff_include_glob,
     validate_config,
 ):
     """
@@ -392,6 +398,12 @@ def run(
     force = force or bool(_cfg_value(cfg, "run", "force"))
     dry_run = dry_run or bool(_cfg_value(cfg, "run", "dry_run"))
     diff_report = diff_report or bool(_cfg_value(cfg, "diff", "enabled"))
+    diff_include_globs_cfg = _cfg_value(cfg, "diff", "include_globs")
+    diff_include_globs = (
+        list(diff_include_glob)
+        if diff_include_glob
+        else (list(diff_include_globs_cfg) if diff_include_globs_cfg else None)
+    )
     validate_config = (
         validate_config
         or _cfg_value(cfg, "validate", "config")
@@ -449,6 +461,7 @@ def run(
             "normalise_expected_root_entries": normalise_expected_root_entries,
             "normalise_required_root_patterns": normalise_required_root_patterns,
             "diff_report": diff_report,
+            "diff_include_globs": diff_include_globs,
         },
     )
 
@@ -539,6 +552,7 @@ def run(
                 starter_zip=str(starter),
                 only_students=target_students,
                 limit=limit,
+                include_globs=diff_include_globs,
             )
             diff_finished = datetime.now(timezone.utc).isoformat()
 
@@ -770,12 +784,17 @@ def validate(submissions_dir, config_file, force, limit, verbose):
     help="Diff only the first N student directories",
 )
 @click.option(
+    "--include-glob",
+    multiple=True,
+    help="Glob pattern for files to diff (repeatable), e.g. *.cs",
+)
+@click.option(
     "-v",
     "--verbose",
     is_flag=True,
     help="Enable verbose logging",
 )
-def diff(submissions_dir, starter_zip, limit, verbose):
+def diff(submissions_dir, starter_zip, limit, include_glob, verbose):
     """
     Generate per-student code diffs against starter code.
 
@@ -792,6 +811,7 @@ def diff(submissions_dir, starter_zip, limit, verbose):
             submissions_dir=str(submissions_dir),
             starter_zip=str(starter_zip),
             limit=limit,
+            include_globs=list(include_glob) if include_glob else None,
         )
         summary_file = Path(summary.submissions_dir) / "code_diff_summary.json"
         click.echo(

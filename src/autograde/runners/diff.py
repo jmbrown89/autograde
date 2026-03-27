@@ -6,6 +6,7 @@ import json
 import logging
 from dataclasses import asdict, dataclass
 from difflib import unified_diff
+from fnmatch import fnmatch
 from pathlib import Path
 from typing import Dict, List, Optional, Set
 from zipfile import ZipFile
@@ -69,8 +70,9 @@ class DiffSummary:
 class SubmissionDiffer:
     """Compare normalized student code trees against starter code."""
 
-    def __init__(self, starter_zip: Path) -> None:
+    def __init__(self, starter_zip: Path, include_globs: Optional[List[str]] = None) -> None:
         self.starter_zip = Path(starter_zip)
+        self.include_globs = include_globs
         self.starter_files = self._load_starter_files(self.starter_zip)
 
     def diff(
@@ -167,6 +169,8 @@ class SubmissionDiffer:
                 rel = Path(*parts[1:]).as_posix()
                 if self._skip_rel_path(rel):
                     continue
+                if not self._include_rel_path(rel):
+                    continue
 
                 data = zf.read(info)
                 text = self._decode_text(data, rel)
@@ -185,6 +189,8 @@ class SubmissionDiffer:
 
             rel = file_path.relative_to(code_dir).as_posix()
             if self._skip_rel_path(rel):
+                continue
+            if not self._include_rel_path(rel):
                 continue
 
             data = file_path.read_bytes()
@@ -206,6 +212,12 @@ class SubmissionDiffer:
         if p.suffix and p.suffix.lower() not in _TEXT_SUFFIXES:
             return True
         return False
+
+    def _include_rel_path(self, rel: str) -> bool:
+        if not self.include_globs:
+            return True
+        name = Path(rel).name
+        return any(fnmatch(rel, pattern) or fnmatch(name, pattern) for pattern in self.include_globs)
 
     @staticmethod
     def _decode_text(data: bytes, rel: str) -> Optional[str]:
@@ -310,10 +322,11 @@ def diff_submissions(
     starter_zip: str,
     only_students: Optional[Set[str]] = None,
     limit: Optional[int] = None,
+    include_globs: Optional[List[str]] = None,
 ) -> DiffSummary:
     submissions_path = Path(submissions_dir)
     if not submissions_path.is_dir():
         raise FileNotFoundError(f"Submissions directory not found: {submissions_path}")
 
-    differ = SubmissionDiffer(Path(starter_zip))
+    differ = SubmissionDiffer(Path(starter_zip), include_globs=include_globs)
     return differ.diff(submissions_path, only_students=only_students, limit=limit)

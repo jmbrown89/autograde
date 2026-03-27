@@ -282,6 +282,35 @@ def test_diff_submissions_generates_snippet_reports(tmp_path: Path) -> None:
     assert summary_file.is_file()
 
 
+def test_diff_submissions_include_globs_filters_files(tmp_path: Path) -> None:
+    dataset = _build_fake_blackboard_dataset(tmp_path)
+
+    rename_submissions(
+        submission_zip=str(dataset["bulk_zip"]),
+        reports_dir=str(dataset["reports_zip"]),
+        output_dir=str(dataset["output_dir"]),
+        return_summary=True,
+    )
+    normalise_submissions(
+        submissions_dir=str(dataset["output_dir"]),
+        starter_zip=str(dataset["starter_zip"]),
+    )
+
+    summary = diff_submissions(
+        submissions_dir=str(dataset["output_dir"]),
+        starter_zip=str(dataset["starter_zip"]),
+        include_globs=["*.cs"],
+    )
+
+    assert summary.total_students == 2
+    assert summary.processed_students == 2
+
+    student_report = dataset["output_dir"] / "John_Smith_(11111111)" / "code_diff.md"
+    content = student_report.read_text(encoding="utf-8")
+    assert "Leaderboard.App/Program.cs" in content
+    assert "Directory.Build.props" not in content
+
+
 def test_normalise_requires_solution_file_and_structure_match(tmp_path: Path) -> None:
     submissions_dir = tmp_path / "code_renamed"
     code_dir = submissions_dir / "John_Smith_(11111111)" / "code"
