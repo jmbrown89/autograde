@@ -7,7 +7,7 @@ from pathlib import Path
 import click
 
 from .core import AuditTrail
-from .runners import normalise_submissions, rename_submissions
+from .runners import normalise_submissions, rename_submissions, validate_submissions
 
 
 def _configure_logging(verbose: bool) -> None:
@@ -385,6 +385,110 @@ def run(code, reports, output, starter, force, dry_run, verbose):
         audit_file = audit.finish(status="failed")
         click.echo(click.style(f"✗ Pipeline failed: {e}", fg="red"), err=True)
         click.echo(click.style(f"Audit: {audit_file}", fg="yellow"), err=True)
+        if verbose:
+            import traceback
+
+            traceback.print_exc()
+        raise click.Exit(1)
+
+
+@cli.command(short_help="Run validation steps against normalised submissions")
+@click.option(
+    "-i",
+    "--input",
+    "submissions_dir",
+    type=click.Path(exists=True, file_okay=False, path_type=Path),
+    required=True,
+    help="Path to normalised submissions directory",
+)
+@click.option(
+    "-c",
+    "--config",
+    "config_file",
+    type=click.Path(exists=True, dir_okay=False, path_type=Path),
+    required=True,
+    help="Path to validate config file (.toml or .json)",
+)
+@click.option(
+    "--force",
+    is_flag=True,
+    help="Re-validate submissions even if results already exist",
+)
+@click.option(
+    "-v",
+    "--verbose",
+    is_flag=True,
+    help="Enable verbose logging",
+)
+def validate(submissions_dir, config_file, force, verbose):
+    """
+    Run configurable validation steps against normalised submissions.
+
+    Steps are defined in a TOML or JSON config file. Two step types are
+    supported:
+
+    \b
+      command  — run a shell command; passes if exit code is 0
+      diff     — run a command and compare stdout to an expected output file
+
+    Results are written per-student to validate_results.json and a
+    validate_summary.json is created in the submissions directory.
+
+    Example config (validate.toml):
+
+    \b
+        [[steps]]
+        name = "build"
+        type = "command"
+        run = "dotnet build"
+        timeout = 120
+
+        [[steps]]
+        name = "test"
+        type = "command"
+        run = "dotnet test --project Leaderboard.App"
+
+        [[steps]]
+        name = "expected output"
+        type = "diff"
+        run = "dotnet run --project Leaderboard.App"
+        expected = "expected_output.txt"
+
+    Example usage:
+
+    \b
+        autograde validate -i data/code_renamed -c validate.toml
+        autograde validate -i data/code_renamed -c validate.toml --force
+    """
+    _configure_logging(verbose)
+
+    try:
+        summary = validate_submissions(
+            submissions_dir=str(submissions_dir),
+            config_file=str(config_file),
+            force=force,
+        )
+        summary_file = Path(summary.submissions_dir) / "validate_summary.json"
+        click.echo(
+            click.style(
+                (
+                    f"✓ Validation complete. "
+                    f"{summary.passed_students}/{summary.total_students} passed, "
+                    f"{summary.failed_students} failed, "
+                    f"{summary.errored_students} errored, "
+                    f"{summary.skipped_students} skipped.\n"
+                    f"Summary: {summary_file}"
+                ),
+                fg="green",
+            )
+        )
+    except FileNotFoundError as e:
+        click.echo(click.style(f"✗ Error: {e}", fg="red"), err=True)
+        raise click.Exit(1)
+    except Exception as e:
+        click.echo(
+            click.style(f"✗ Validation failed: {e}", fg="red"), err=True
+        )
         if verbose:
             import traceback
 
