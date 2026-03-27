@@ -1,9 +1,11 @@
 """Rename and organize Blackboard bulk submissions"""
 
+import json
 import logging
+from dataclasses import asdict, dataclass
 from shutil import copy, rmtree
 from pathlib import Path
-from typing import List, Optional, Set, Tuple
+from typing import List, Optional, Set, Tuple, Union
 from zipfile import BadZipFile, ZipFile
 
 from tqdm import tqdm
@@ -13,6 +15,26 @@ from ..core.matcher import NameMatcher
 
 
 logger = logging.getLogger(__name__)
+
+
+@dataclass
+class RenameStudentResult:
+    student: str
+    status: str
+    extracted_files: int
+    report_matched: bool
+    errors: List[str]
+
+
+@dataclass
+class RenameSummary:
+    output_dir: str
+    total_submissions: int
+    processed_submissions: int
+    skipped_existing: int
+    errored_submissions: int
+    report_matches: int
+    results: List[RenameStudentResult]
 
 
 class SubmissionRenamer:
@@ -36,7 +58,8 @@ class SubmissionRenamer:
         output_dir: Optional[Path] = None,
         reports_dir: Optional[Path] = None,
         cleanup: bool = True,
-    ) -> Path:
+        skip_existing: bool = False,
+    ) -> RenameSummary:
         """
         Process bulk submissions and organize by student.
 
@@ -90,15 +113,26 @@ class SubmissionRenamer:
         logger.info(f"Processing {len(txt_files)} submissions")
 
         errors: Set[str] = set()
+        results: List[RenameStudentResult] = []
 
         for txt_file in tqdm(txt_files, desc="Processing submissions"):
             try:
-                self._process_submission(
-                    txt_file, tmp_dir, output_dir, reports, errors
+                result = self._process_submission(
+                    txt_file, tmp_dir, output_dir, reports, errors, skip_existing
                 )
+                results.append(result)
             except Exception as e:
                 logger.error(f"Error processing {txt_file.name}: {e}")
                 errors.add(txt_file.name)
+                results.append(
+                    RenameStudentResult(
+                        student=txt_file.name,
+                        status="error",
+                        extracted_files=0,
+                        report_matched=False,
+                        errors=[str(e)],
+                    )
+                )
 
         # Cleanup
         if cleanup:
@@ -117,7 +151,9 @@ class SubmissionRenamer:
                 len(errors),
             )
 
-        return output_dir
+        summary = self._build_summary(output_dir, len(txt_files), results)
+        self._write_summary(output_dir, summary)
+        return summary
 
     def _process_submission(
         self,
@@ -126,7 +162,8 @@ class SubmissionRenamer:
         output_dir: Path,
         reports: List[Path],
         errors: Set[str],
-    ) -> None:
+        skip_existing: bool,
+    ) -> RenameStudentResult:
         """
         Process a single student submission.
 
@@ -146,35 +183,59 @@ class SubmissionRenamer:
         except ValueError as e:
             logger.error(f"Failed to parse {txt_file.name}: {e}")
             errors.add(txt_file.name)
-            return
+            return RenameStudentResult(
+                student=txt_file.name,
+                status="error",
+                extracted_files=0,
+                report_matched=False,
+                errors=[str(e)],
+            )
 
         # Create student directory
         student_dir = output_dir / metadata.name_normalized
         code_dir = student_dir / "code"
+
+        if skip_existing and student_dir.exists():
+            existing_txt_names = {p.name for p in student_dir.glob("*.txt")}
+            if txt_file.name in existing_txt_names:
+                return RenameStudentResult(
+                    student=metadata.name_normalized,
+                    status="skipped-existing",
+                    extracted_files=0,
+                    report_matched=False,
+                    errors=[],
+                )
+
         code_dir.mkdir(parents=True, exist_ok=True)
 
         # Copy metadata txt file
         copy(txt_file, student_dir / txt_file.name)
 
         # Extract code files
+        extracted_files = 0
+        local_errors: List[str] = []
         for filename in metadata.filenames:
             zip_path = submission_dir / filename
             if not zip_path.exists():
-                self._log_error(
-                    student_dir, f"Submission file not found: {filename}"
-                )
+                msg = f"Submission file not found: {filename}"
+                self._log_error(student_dir, msg)
+                local_errors.append(msg)
                 errors.add(metadata.name_normalized)
                 continue
 
             try:
                 with ZipFile(zip_path, "r") as fh:
                     fh.extractall(code_dir)
+                extracted_files += 1
                 logger.debug(f"Extracted {filename} to {code_dir}")
             except Exception as e:
-                self._log_error(student_dir, f"Failed to extract {filename}: {e}")
+                msg = f"Failed to extract {filename}: {e}"
+                self._log_error(student_dir, msg)
+                local_errors.append(msg)
                 errors.add(metadata.name_normalized)
 
         # Match and copy report if available
+        report_matched = False
         if reports:
             report_path = self.matcher.find_report(
                 metadata.first_name,
@@ -188,12 +249,20 @@ class SubmissionRenamer:
                 report_dir.mkdir(exist_ok=True)
                 copy(report_path, report_dir / report_path.name)
                 logger.debug(f"Matched report: {report_path.name}")
+                report_matched = True
             else:
-                self._log_error(
-                    student_dir,
-                    f"No matching report found for {metadata.first_name} {metadata.last_name}",
-                )
+                msg = f"No matching report found for {metadata.first_name} {metadata.last_name}"
+                self._log_error(student_dir, msg)
+                local_errors.append(msg)
                 errors.add(metadata.name_normalized)
+
+        return RenameStudentResult(
+            student=metadata.name_normalized,
+            status="processed" if not local_errors else "processed-with-errors",
+            extracted_files=extracted_files,
+            report_matched=report_matched,
+            errors=local_errors,
+        )
 
     @staticmethod
     def _log_error(student_dir: Path, error_msg: str) -> None:
@@ -237,6 +306,42 @@ class SubmissionRenamer:
         logger.warning(f"Reports path not found: {reports_path}")
         return [], None
 
+    @staticmethod
+    def _build_summary(
+        output_dir: Path,
+        total_submissions: int,
+        results: List[RenameStudentResult],
+    ) -> RenameSummary:
+        processed = sum(1 for r in results if r.status.startswith("processed"))
+        skipped = sum(1 for r in results if r.status == "skipped-existing")
+        errored = sum(1 for r in results if r.status == "error")
+        report_matches = sum(1 for r in results if r.report_matched)
+
+        return RenameSummary(
+            output_dir=str(output_dir),
+            total_submissions=total_submissions,
+            processed_submissions=processed,
+            skipped_existing=skipped,
+            errored_submissions=errored,
+            report_matches=report_matches,
+            results=results,
+        )
+
+    @staticmethod
+    def _write_summary(output_dir: Path, summary: RenameSummary) -> None:
+        payload = {
+            "output_dir": summary.output_dir,
+            "total_submissions": summary.total_submissions,
+            "processed_submissions": summary.processed_submissions,
+            "skipped_existing": summary.skipped_existing,
+            "errored_submissions": summary.errored_submissions,
+            "report_matches": summary.report_matches,
+            "results": [asdict(result) for result in summary.results],
+        }
+        out_file = output_dir / "rename_summary.json"
+        with open(out_file, "w", encoding="utf-8") as f:
+            json.dump(payload, f, indent=2)
+
 
 def rename_submissions(
     submission_zip: str,
@@ -244,7 +349,9 @@ def rename_submissions(
     output_dir: Optional[str] = None,
     cleanup: bool = True,
     verbose: bool = False,
-) -> str:
+    skip_existing: bool = False,
+    return_summary: bool = False,
+) -> Union[str, RenameSummary]:
     """
     Convenience function for renaming Blackboard bulk submissions.
 
@@ -256,13 +363,16 @@ def rename_submissions(
         verbose: Enable verbose logging
 
     Returns:
-        Path to output directory (as string)
+        Path to output directory (as string), or RenameSummary when return_summary=True
     """
     renamer = SubmissionRenamer(verbose=verbose)
-    result = renamer.rename_all(
+    summary = renamer.rename_all(
         Path(submission_zip),
         Path(output_dir) if output_dir else None,
         Path(reports_dir) if reports_dir else None,
         cleanup=cleanup,
+        skip_existing=skip_existing,
     )
-    return str(result)
+    if return_summary:
+        return summary
+    return summary.output_dir

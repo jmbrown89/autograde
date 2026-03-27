@@ -2,8 +2,10 @@
 
 import click
 import logging
+from datetime import datetime, timezone
 from pathlib import Path
 
+from .core import AuditTrail
 from .runners import normalise_submissions, rename_submissions
 
 
@@ -211,6 +213,171 @@ def normalise(input_arg, input_opt, starter, dry_run, verbose):
         raise click.Exit(1)
     except Exception as e:
         click.echo(click.style(f"✗ Error normalising submissions: {e}", fg="red"), err=True)
+        if verbose:
+            import traceback
+            traceback.print_exc()
+        raise click.Exit(1)
+
+
+@cli.command(short_help="Run rename + normalise pipeline with audit trail")
+@click.option(
+    "-c",
+    "--code",
+    type=click.Path(exists=True, path_type=Path),
+    required=True,
+    help="Path to Blackboard bulk code submission ZIP",
+)
+@click.option(
+    "-r",
+    "--reports",
+    type=click.Path(exists=True, path_type=Path),
+    default=None,
+    help="Optional reports directory or ZIP file",
+)
+@click.option(
+    "-o",
+    "--output",
+    type=click.Path(path_type=Path),
+    default=None,
+    help="Output directory for renamed submissions",
+)
+@click.option(
+    "-s",
+    "--starter",
+    type=click.Path(exists=True, path_type=Path),
+    default=None,
+    help="Optional starter code zip for structural matching during normalise",
+)
+@click.option(
+    "--force",
+    is_flag=True,
+    help="Reprocess all submissions instead of only new additions",
+)
+@click.option(
+    "--dry-run",
+    is_flag=True,
+    help="Run normalisation in dry-run mode",
+)
+@click.option(
+    "-v",
+    "--verbose",
+    is_flag=True,
+    help="Enable verbose logging",
+)
+def run(code, reports, output, starter, force, dry_run, verbose):
+    """
+    Run the preprocessing pipeline with an audit trail.
+
+    Default behavior:
+    - Existing submissions in output are skipped during rename.
+    - Only newly added submissions are normalised.
+
+    Use --force to reprocess all submissions.
+    """
+    _configure_logging(verbose)
+
+    output_dir = output or (code.parent / f"{code.stem}_renamed")
+    output_dir = Path(output_dir)
+    output_dir.mkdir(parents=True, exist_ok=True)
+
+    audit = AuditTrail(output_dir)
+    audit.start(
+        command="run",
+        parameters={
+            "code": str(code),
+            "reports": str(reports) if reports else None,
+            "output": str(output_dir),
+            "starter": str(starter) if starter else None,
+            "force": force,
+            "dry_run": dry_run,
+        },
+    )
+
+    try:
+        rename_started = datetime.now(timezone.utc).isoformat()
+        rename_summary = rename_submissions(
+            submission_zip=str(code),
+            reports_dir=str(reports) if reports else None,
+            output_dir=str(output_dir),
+            cleanup=True,
+            verbose=verbose,
+            skip_existing=not force,
+            return_summary=True,
+        )
+        rename_finished = datetime.now(timezone.utc).isoformat()
+
+        audit.add_step(
+            name="rename",
+            status="success",
+            started_at=rename_started,
+            finished_at=rename_finished,
+            details={
+                "total_submissions": rename_summary.total_submissions,
+                "processed_submissions": rename_summary.processed_submissions,
+                "skipped_existing": rename_summary.skipped_existing,
+                "errored_submissions": rename_summary.errored_submissions,
+                "report_matches": rename_summary.report_matches,
+                "summary_file": str(Path(rename_summary.output_dir) / "rename_summary.json"),
+            },
+        )
+
+        if force:
+            target_students = None
+        else:
+            target_students = {
+                result.student
+                for result in rename_summary.results
+                if result.status.startswith("processed")
+            }
+
+        normalise_started = datetime.now(timezone.utc).isoformat()
+        normalise_summary = normalise_submissions(
+            submissions_dir=str(output_dir),
+            starter_zip=str(starter) if starter else None,
+            dry_run=dry_run,
+            only_students=target_students,
+        )
+        normalise_finished = datetime.now(timezone.utc).isoformat()
+
+        audit.add_step(
+            name="normalise",
+            status="success",
+            started_at=normalise_started,
+            finished_at=normalise_finished,
+            details={
+                "total_students": normalise_summary.total_students,
+                "flattened_students": normalise_summary.flattened_students,
+                "unchanged_students": normalise_summary.unchanged_students,
+                "errored_students": normalise_summary.errored_students,
+                "dry_run": normalise_summary.dry_run,
+                "summary_file": str(
+                    Path(normalise_summary.submissions_dir)
+                    / (
+                        "normalise_summary.dryrun.json"
+                        if normalise_summary.dry_run
+                        else "normalise_summary.json"
+                    )
+                ),
+            },
+        )
+
+        audit_file = audit.finish(status="success")
+        click.echo(
+            click.style(
+                (
+                    "✓ Pipeline complete. "
+                    f"Rename processed: {rename_summary.processed_submissions}, "
+                    f"skipped: {rename_summary.skipped_existing}. "
+                    f"Normalise flattened: {normalise_summary.flattened_students}.\n"
+                    f"Audit: {audit_file}"
+                ),
+                fg="green",
+            )
+        )
+    except Exception as e:
+        audit_file = audit.finish(status="failed")
+        click.echo(click.style(f"✗ Pipeline failed: {e}", fg="red"), err=True)
+        click.echo(click.style(f"Audit: {audit_file}", fg="yellow"), err=True)
         if verbose:
             import traceback
             traceback.print_exc()
