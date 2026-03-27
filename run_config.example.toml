@@ -12,10 +12,27 @@ output = "data/code_renamed"
 force = false
 dry_run = false
 limit = 5
-# Optional: same as --validate-config
-validate_config = "data/cmp1140_config.toml"
+# Optional alternate to inline [[steps]] below.
+# If set, this external config is used for validation instead.
+# validate_config = "data/cmp1140_config.toml"
 
 [validate]
-# Optional alternate location for validation config.
-# If set, run performs rename + normalise + validate in one command.
-config = "data/cmp1140_config.toml"
+# Optional working directory under each student's code directory
+# working_dir = "Leaderboard.App"
+
+[[steps]]
+name = "build"
+type = "command"
+run = "dotnet build"
+timeout = 120
+
+[[steps]]
+name = "test"
+type = "command"
+run = "dotnet test --project Leaderboard.App"
+
+[[steps]]
+name = "expected output"
+type = "diff"
+run = "dotnet run --project Leaderboard.App"
+expected = "expected_output.txt"

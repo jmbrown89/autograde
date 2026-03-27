@@ -82,6 +82,14 @@ def load_config(path: Path) -> ValidationConfig:
     )
 
 
+def load_config_dict(data: Dict[str, Any]) -> ValidationConfig:
+    """Load a validation config from an already-parsed dict."""
+    return ValidationConfig(
+        steps=_parse_steps(data.get("steps", [])),
+        working_dir=data.get("working_dir"),
+    )
+
+
 # ---------------------------------------------------------------------------
 # Results
 # ---------------------------------------------------------------------------
@@ -269,6 +277,7 @@ class SubmissionValidator:
         submissions_dir: Path,
         force: bool = False,
         only_students: Optional[Set[str]] = None,
+        limit: Optional[int] = None,
     ) -> ValidationSummary:
         """Run validation for all (or selected) students in a submissions directory."""
         student_dirs = sorted(
@@ -279,6 +288,9 @@ class SubmissionValidator:
 
         if only_students is not None:
             student_dirs = [d for d in student_dirs if d.name in only_students]
+
+        if limit is not None:
+            student_dirs = student_dirs[:limit]
 
         summary_entries: List[ValidationSummaryEntry] = []
         passed = failed = errored = skipped = 0
@@ -369,6 +381,7 @@ def validate_submissions(
     config_file: str,
     force: bool = False,
     only_students: Optional[Set[str]] = None,
+    limit: Optional[int] = None,
 ) -> ValidationSummary:
     """Validate normalised submissions using the given config file."""
     submissions_path = Path(submissions_dir)
@@ -381,4 +394,33 @@ def validate_submissions(
 
     config = load_config(config_path)
     validator = SubmissionValidator(config=config, config_path=config_path)
-    return validator.validate(submissions_path, force=force, only_students=only_students)
+    return validator.validate(
+        submissions_path,
+        force=force,
+        only_students=only_students,
+        limit=limit,
+    )
+
+
+def validate_submissions_from_data(
+    submissions_dir: str,
+    config_data: Dict[str, Any],
+    config_label: str = "<inline-config>",
+    force: bool = False,
+    only_students: Optional[Set[str]] = None,
+    limit: Optional[int] = None,
+) -> ValidationSummary:
+    """Validate normalised submissions using config data supplied in memory."""
+    submissions_path = Path(submissions_dir)
+
+    if not submissions_path.is_dir():
+        raise FileNotFoundError(f"Submissions directory not found: {submissions_path}")
+
+    config = load_config_dict(config_data)
+    validator = SubmissionValidator(config=config, config_path=Path(config_label))
+    return validator.validate(
+        submissions_path,
+        force=force,
+        only_students=only_students,
+        limit=limit,
+    )

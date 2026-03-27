@@ -13,7 +13,12 @@ except ImportError:
     tomllib = None  # type: ignore[assignment]
 
 from .core import AuditTrail
-from .runners import normalise_submissions, rename_submissions, validate_submissions
+from .runners import (
+    normalise_submissions,
+    rename_submissions,
+    validate_submissions,
+    validate_submissions_from_data,
+)
 
 
 def _configure_logging(verbose: bool) -> None:
@@ -334,7 +339,10 @@ def normalise(input_arg, input_opt, starter, dry_run, limit, verbose):
     "--validate-config",
     type=click.Path(exists=True, dir_okay=False, path_type=Path),
     default=None,
-    help="Optional validate config; when set, run validate after normalise",
+    help=(
+        "Optional validate config file; if omitted, run can use inline "
+        "steps from --config"
+    ),
 )
 def run(
     code,
@@ -375,6 +383,19 @@ def run(
         or _cfg_value(cfg, "validate", "config")
         or _cfg_value(cfg, "run", "validate_config")
     )
+    inline_steps = cfg.get("steps")
+    inline_validate_steps = _cfg_value(cfg, "validate", "steps")
+    inline_validate_working_dir = _cfg_value(cfg, "validate", "working_dir")
+
+    inline_validate_config_data = None
+    if validate_config is None:
+        candidate_steps = inline_validate_steps or inline_steps
+        if candidate_steps is not None:
+            inline_validate_config_data = {"steps": candidate_steps}
+            if inline_validate_working_dir is not None:
+                inline_validate_config_data["working_dir"] = (
+                    inline_validate_working_dir
+                )
 
     if code is None:
         raise click.UsageError(
@@ -406,6 +427,7 @@ def run(
             "limit": limit,
             "run_config": str(run_config) if run_config else None,
             "validate_config": str(validate_config) if validate_config else None,
+            "inline_validate_steps": bool(inline_validate_config_data),
         },
     )
 
@@ -479,15 +501,25 @@ def run(
         )
 
         validate_summary = None
-        if validate_config is not None:
+        if validate_config is not None or inline_validate_config_data is not None:
             validate_started = datetime.now(timezone.utc).isoformat()
-            validate_summary = validate_submissions(
-                submissions_dir=str(output_dir),
-                config_file=str(validate_config),
-                force=force,
-                only_students=target_students,
-                limit=limit,
-            )
+            if validate_config is not None:
+                validate_summary = validate_submissions(
+                    submissions_dir=str(output_dir),
+                    config_file=str(validate_config),
+                    force=force,
+                    only_students=target_students,
+                    limit=limit,
+                )
+            else:
+                validate_summary = validate_submissions_from_data(
+                    submissions_dir=str(output_dir),
+                    config_data=inline_validate_config_data,
+                    config_label=str(run_config) if run_config else "<inline-config>",
+                    force=force,
+                    only_students=target_students,
+                    limit=limit,
+                )
             validate_finished = datetime.now(timezone.utc).isoformat()
 
             audit.add_step(
