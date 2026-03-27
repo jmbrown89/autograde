@@ -1,6 +1,9 @@
 # Example autograde run config
+
 # Usage:
 #   autograde run -C run_config.example.toml
+#
+# All file and directory paths below are resolved relative to this config file's location (unless absolute).
 
 [sources]
 code = "data/code.zip"
@@ -39,6 +42,8 @@ required_root_patterns = ["*.sln", "*.slnx"]
 enabled = true
 # Optional: only diff matching files, e.g. C# source only.
 include_globs = ["*.cs"]
+# Optional: also generate code_diff.pdf for each student using Python markdown + weasyprint
+pdf = true
 
 [report]
 # When enabled, generates cohort_report.csv in the output directory after

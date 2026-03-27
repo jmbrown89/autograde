@@ -33,21 +33,45 @@ def _configure_logging(verbose: bool) -> None:
     )
 
 
+
 def _load_config(config_path: Path) -> dict:
+    """Load config and rebase all file/dir paths to be relative to config file location."""
     suffix = config_path.suffix.lower()
     if suffix == ".json":
         with open(config_path, encoding="utf-8") as fh:
-            return json.load(fh)
-
-    if suffix == ".toml":
+            cfg = json.load(fh)
+    elif suffix == ".toml":
         if tomllib is None:
             raise RuntimeError(
                 "TOML config requires Python 3.11+ or the tomli package."
             )
         with open(config_path, "rb") as fh:
-            return tomllib.load(fh)
+            cfg = tomllib.load(fh)
+    else:
+        raise ValueError("Unsupported config format. Use .toml or .json")
 
-    raise ValueError("Unsupported config format. Use .toml or .json")
+    def _rebase(val):
+        if isinstance(val, str) and val and not Path(val).is_absolute():
+            return str((config_path.parent / val).resolve())
+        return val
+
+    # Patch all known path fields in config
+    for section, keys in [
+        ("sources", ["code", "reports", "starter"]),
+        ("run", ["output", "validate_config"]),
+        ("validate", ["config"]),
+        ("diff", ["starter"]),
+        ("report", ["output"]),
+    ]:
+        if section in cfg:
+            for key in keys:
+                if key in cfg[section]:
+                    cfg[section][key] = _rebase(cfg[section][key])
+    # Top-level fallbacks
+    for key in ["code", "reports", "starter", "output", "validate_config", "config"]:
+        if key in cfg:
+            cfg[key] = _rebase(cfg[key])
+    return cfg
 
 
 def _cfg_value(cfg: dict, section: str, key: str):
@@ -348,6 +372,11 @@ def normalise(input_arg, input_opt, starter, dry_run, limit, verbose):
     help="Glob pattern for files included in diff reports (repeatable)",
 )
 @click.option(
+    "--diff-pdf",
+    is_flag=True,
+    help="Also generate code_diff.pdf for each student using Python markdown + weasyprint",
+)
+@click.option(
     "--validate-config",
     type=click.Path(exists=True, dir_okay=False, path_type=Path),
     default=None,
@@ -374,6 +403,7 @@ def run(
     verbose,
     diff_report,
     diff_include_glob,
+    diff_pdf,
     validate_config,
     build_cohort_report,
 ):
@@ -409,6 +439,7 @@ def run(
     build_cohort_report = build_cohort_report or bool(
         _cfg_value(cfg, "report", "enabled")
     )
+    diff_pdf = diff_pdf or bool(_cfg_value(cfg, "diff", "pdf"))
     diff_include_globs_cfg = _cfg_value(cfg, "diff", "include_globs")
     diff_include_globs = (
         list(diff_include_glob)
@@ -564,6 +595,7 @@ def run(
                 only_students=target_students,
                 limit=limit,
                 include_globs=diff_include_globs,
+                pdf=diff_pdf,
             )
             diff_finished = datetime.now(timezone.utc).isoformat()
 
@@ -819,12 +851,17 @@ def validate(submissions_dir, config_file, force, limit, verbose):
     help="Glob pattern for files to diff (repeatable), e.g. *.cs",
 )
 @click.option(
+    "--pdf",
+    is_flag=True,
+    help="Also generate code_diff.pdf for each student using markdown-pdf (Node.js)",
+)
+@click.option(
     "-v",
     "--verbose",
     is_flag=True,
     help="Enable verbose logging",
 )
-def diff(submissions_dir, starter_zip, limit, include_glob, verbose):
+def diff(submissions_dir, starter_zip, limit, include_glob, pdf, verbose):
     """
     Generate per-student code diffs against starter code.
 
@@ -842,6 +879,7 @@ def diff(submissions_dir, starter_zip, limit, include_glob, verbose):
             starter_zip=str(starter_zip),
             limit=limit,
             include_globs=list(include_glob) if include_glob else None,
+            pdf=pdf,
         )
         summary_file = Path(summary.submissions_dir) / "code_diff_summary.json"
         click.echo(

@@ -1,2 +1,4 @@
 click>=7.0
 tqdm>=4.40
+markdown
+weasyprint

@@ -317,16 +317,36 @@ class SubmissionDiffer:
         report_path.write_text("\n".join(lines), encoding="utf-8")
 
 
+
+def _md_to_pdf(md_path, pdf_path):
+    try:
+        import markdown
+        from weasyprint import HTML
+    except ImportError:
+        print("✗ PDF generation requires 'markdown' and 'weasyprint'. Install with: pip install markdown weasyprint")
+        return
+    text = Path(md_path).read_text(encoding="utf-8")
+    html = markdown.markdown(text, extensions=["fenced_code", "codehilite"])
+    HTML(string=html, base_url=str(Path(md_path).parent)).write_pdf(str(pdf_path))
+
 def diff_submissions(
     submissions_dir: str,
     starter_zip: str,
     only_students: Optional[Set[str]] = None,
     limit: Optional[int] = None,
     include_globs: Optional[List[str]] = None,
+    pdf: bool = False,
 ) -> DiffSummary:
     submissions_path = Path(submissions_dir)
     if not submissions_path.is_dir():
         raise FileNotFoundError(f"Submissions directory not found: {submissions_path}")
 
     differ = SubmissionDiffer(Path(starter_zip), include_globs=include_globs)
-    return differ.diff(submissions_path, only_students=only_students, limit=limit)
+    summary = differ.diff(submissions_path, only_students=only_students, limit=limit)
+    if pdf:
+        for result in summary.results:
+            if result.status == "success":
+                md_path = Path(result.report_file)
+                pdf_path = md_path.with_suffix(".pdf")
+                _md_to_pdf(md_path, pdf_path)
+    return summary

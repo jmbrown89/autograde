@@ -1,5 +1,7 @@
 # Development dependencies
 -r requirements.txt
+markdown
+weasyprint
 
 # Testing
 pytest>=6.0
