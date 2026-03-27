@@ -373,6 +373,12 @@ def run(
     reports = reports or _cfg_value(cfg, "sources", "reports")
     starter = starter or _cfg_value(cfg, "sources", "starter")
     output = output or _cfg_value(cfg, "run", "output")
+    normalise_expected_root_entries = _cfg_value(
+        cfg, "normalise", "expected_root_entries"
+    )
+    normalise_required_root_patterns = _cfg_value(
+        cfg, "normalise", "required_root_patterns"
+    )
     limit = limit if limit is not None else _cfg_value(cfg, "run", "limit")
     if limit is not None:
         limit = int(limit)
@@ -428,6 +434,8 @@ def run(
             "run_config": str(run_config) if run_config else None,
             "validate_config": str(validate_config) if validate_config else None,
             "inline_validate_steps": bool(inline_validate_config_data),
+            "normalise_expected_root_entries": normalise_expected_root_entries,
+            "normalise_required_root_patterns": normalise_required_root_patterns,
         },
     )
 
@@ -475,6 +483,16 @@ def run(
             dry_run=dry_run,
             only_students=target_students,
             limit=limit,
+            expected_root_entries=(
+                set(normalise_expected_root_entries)
+                if normalise_expected_root_entries
+                else None
+            ),
+            required_root_patterns=(
+                list(normalise_required_root_patterns)
+                if normalise_required_root_patterns
+                else None
+            ),
         )
         normalise_finished = datetime.now(timezone.utc).isoformat()
 

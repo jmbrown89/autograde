@@ -20,6 +20,19 @@ limit = 5
 # Optional working directory under each student's code directory
 # working_dir = "Leaderboard.App"
 
+[normalise]
+# Optional assessment-specific root expectations used by normalisation checks.
+# If omitted, starter zip structure is used.
+expected_root_entries = [
+	"Directory.Build.props",
+	"Leaderboard.slnx",
+	"Leaderboard.App",
+	"Leaderboard.Core",
+]
+
+# At least one of these must exist in the chosen root.
+required_root_patterns = ["*.sln", "*.slnx"]
+
 [[steps]]
 name = "build"
 type = "command"

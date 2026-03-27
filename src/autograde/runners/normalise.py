@@ -16,6 +16,8 @@ logger = logging.getLogger(__name__)
 
 _NOISE_DIRS: Set[str] = {"__MACOSX"}
 _NOISE_FILES: Set[str] = {".DS_Store"}
+_STRUCTURE_MATCH_RATIO = 0.5
+_DEFAULT_REQUIRED_ROOT_PATTERNS: List[str] = ["*.sln", "*.slnx"]
 
 
 @dataclass
@@ -44,10 +46,28 @@ class NormaliseSummary:
 class SubmissionNormaliser:
     """Normalize per-student code directories into a consistent root layout."""
 
-    def __init__(self, starter_zip: Optional[Path] = None, dry_run: bool = False):
+    def __init__(
+        self,
+        starter_zip: Optional[Path] = None,
+        dry_run: bool = False,
+        expected_root_entries: Optional[Set[str]] = None,
+        required_root_patterns: Optional[List[str]] = None,
+    ):
         self.starter_zip = Path(starter_zip) if starter_zip else None
         self.dry_run = dry_run
-        self.expected_root_entries: Set[str] = self._load_expected_root_entries()
+        if expected_root_entries is None:
+            self.expected_root_entries = self._load_expected_root_entries()
+        else:
+            self.expected_root_entries = {
+                entry
+                for entry in expected_root_entries
+                if entry not in _NOISE_DIRS and entry not in _NOISE_FILES
+            }
+        self.required_root_patterns = (
+            required_root_patterns
+            if required_root_patterns is not None
+            else list(_DEFAULT_REQUIRED_ROOT_PATTERNS)
+        )
 
     def normalise(self, submissions_dir: Path) -> NormaliseSummary:
         return self.normalise_selected(
@@ -111,6 +131,17 @@ class SubmissionNormaliser:
         removed_noise = self._remove_noise(code_dir)
 
         chosen_root = self._choose_project_root(code_dir)
+        if not self._passes_structure_checks(chosen_root):
+            return StudentNormaliseResult(
+                student=student_dir.name,
+                flattened=False,
+                removed_noise=removed_noise,
+                moved_items=0,
+                conflict_items=0,
+                chosen_root=str(chosen_root.relative_to(code_dir)),
+                status="structure-mismatch",
+            )
+
         if chosen_root == code_dir:
             return StudentNormaliseResult(
                 student=student_dir.name,
@@ -231,6 +262,34 @@ class SubmissionNormaliser:
 
         return score
 
+    def _passes_structure_checks(self, candidate: Path) -> bool:
+        return self._matches_expected_structure(candidate) and self._has_solution_file(
+            candidate
+        )
+
+    def _matches_expected_structure(self, candidate: Path) -> bool:
+        if not self.expected_root_entries:
+            return True
+
+        try:
+            entries = {p.name for p in candidate.iterdir()}
+        except OSError:
+            return False
+
+        entries.difference_update(_NOISE_DIRS)
+        entries.difference_update(_NOISE_FILES)
+
+        match_count = len(entries.intersection(self.expected_root_entries))
+        required_matches = max(1, int(len(self.expected_root_entries) * _STRUCTURE_MATCH_RATIO))
+        return match_count >= required_matches
+
+    def _has_solution_file(self, candidate: Path) -> bool:
+        if not self.required_root_patterns:
+            return True
+        return any(
+            any(candidate.glob(pattern)) for pattern in self.required_root_patterns
+        )
+
     def _flatten_root(self, code_dir: Path, chosen_root: Path) -> Tuple[int, int]:
         moved_items = 0
         conflict_items = 0
@@ -290,10 +349,14 @@ def normalise_submissions(
     dry_run: bool = False,
     only_students: Optional[Set[str]] = None,
     limit: Optional[int] = None,
+    expected_root_entries: Optional[Set[str]] = None,
+    required_root_patterns: Optional[List[str]] = None,
 ) -> NormaliseSummary:
     normaliser = SubmissionNormaliser(
         starter_zip=Path(starter_zip) if starter_zip else None,
         dry_run=dry_run,
+        expected_root_entries=expected_root_entries,
+        required_root_patterns=required_root_patterns,
     )
     return normaliser.normalise_selected(
         submissions_dir=Path(submissions_dir),

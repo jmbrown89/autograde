@@ -246,3 +246,37 @@ def test_run_command_force_reprocesses_all(tmp_path: Path) -> None:
 
     assert rename_step["details"]["processed_submissions"] == 2
     assert rename_step["details"]["skipped_existing"] == 0
+
+
+def test_normalise_requires_solution_file_and_structure_match(tmp_path: Path) -> None:
+    submissions_dir = tmp_path / "code_renamed"
+    code_dir = submissions_dir / "John_Smith_(11111111)" / "code"
+    wrapper = code_dir / "SubmissionWrapper"
+    wrapper.mkdir(parents=True)
+
+    # Deliberately omit .sln/.slnx.
+    (wrapper / "Directory.Build.props").write_text("<Project />", encoding="utf-8")
+    (wrapper / "Leaderboard.App").mkdir()
+    (wrapper / "Leaderboard.App" / "Program.cs").write_text(
+        "class Program {}", encoding="utf-8"
+    )
+
+    starter_zip = tmp_path / "starter.zip"
+    _write_zip(
+        starter_zip,
+        {
+            "CMP1140-LeaderboardStarter-master/Directory.Build.props": "<Project />",
+            "CMP1140-LeaderboardStarter-master/Leaderboard.slnx": "solution",
+            "CMP1140-LeaderboardStarter-master/Leaderboard.App/Program.cs": "class Program {}",
+        },
+    )
+
+    summary = normalise_submissions(
+        submissions_dir=str(submissions_dir),
+        starter_zip=str(starter_zip),
+    )
+
+    assert summary.total_students == 1
+    assert summary.flattened_students == 0
+    assert summary.results[0].status == "structure-mismatch"
+    assert (wrapper / "Directory.Build.props").is_file()
