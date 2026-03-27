@@ -1,36 +1,100 @@
-# autograde
-A code base to assist in the marking of programming assignments submitted to Blackboard.
 
-## Prequisites
-- Python 3.5+
-- A virtual machine, if you're worried about potentially malicious code!
+# autograde
+
+Modern CLI tools for processing and normalizing Blackboard bulk downloads locally, with a focus on reproducible, auditable workflows for student code submissions.
+
+## Features
+- Reconcile code and report bulk downloads by student name
+- Prepare and normalize submissions for downstream testing
+- End-to-end preprocessing pipeline with audit trail
+- All processing is local—no student data leaves your machine
+
+## Prerequisites
+- Python 3.8 or newer
+- (Recommended) A local virtual environment
+
+## Installation
+1. Clone this repository and navigate to its directory.
+2. Create and activate a virtual environment:
+	```bash
+	python -m venv .venv
+	source .venv/bin/activate  # On Windows: .venv\Scripts\activate
+	```
+3. Install autograde in editable mode:
+	```bash
+	pip install -e .
+	```
 
 ## Usage
-- Download the assignment data from the Grade Centre in Blackboard
-  - Download assignments via the "Assignment File Download" menu option. Be sure to click "Show all" to include all students.
-  - Download the grade report as a CSV file, via "Work Offline". Ensure you select the relevant column and delimiter type as "comma".
-  - Delete rows for students you are not responsible for marking - these will be ignored by autograde.
-- Run via `python mark_submission.py <zip-file> <csv-file>`
-  - `<zip-file>` should be the archive containing all student assignment submissions - do not unzip it first
-  - `<csv-file>` should be the grade report, which will be updated by the program as you proceed
- - Follow the instructions for each student submission, providing marks or feedback via the terminal.
- 
-## How it works
-- The bulk zip file is unzipped and the spreadsheet loaded, adding some new columns
-- Each assignment is unzipped to a temporary directory, and its content validated
-- The code is displayed with syntax highlighting/line numbers for reference and as a security check
-- Each task is imported one-by-one and automatically tested, if possible.
-- You may be asked to provide input, depending on the student's implementation. 
-- Once run, you can give marks and feedback which are saved in the spreadsheet
-- The process repeats until all students have been marked
+## Configuration File
+You can provide a TOML or JSON config file to specify sources and pipeline options for reproducible runs. Use the `-C` or `--config` option with autograde run:
 
-## Important!
-- Marks for your completed assignments are saved in the CSV file as you go along.
-- You can Ctrl+C at any time to interrupt marking of a student (you may need to hit 'Enter' as well)
-- If you interrupt/quit before finishing marking an assignment, it will *not* be saved.
-- Running the script a second time will give you the option to re-mark, you can skip those if you wish.
+```bash
+autograde run -C path/to/config.toml
+```
 
-## Bugs
-- At the moment, student code is imported as whole modules. If the student included a function call within their script
-(outside of `if __name__ == '__main__'`) it will be called upon importing. I am looking to rectify this, as it's quite annoying.
-- Dependong on the student's implementation, the tests may not always work. Check the code and if in doubt, run it manually.
+Example minimal config (TOML):
+
+```toml
+[sources]
+code = "data/submissions.zip"
+reports = "data/reports.zip"
+starter = "data/starter.zip"
+
+[run]
+output = "data/renamed"
+force = false
+
+[diff]
+pdf = false  # Set true to enable PDF diff reports
+```
+
+This allows you to version-control your grading pipeline settings and rerun with consistent options. Alternative, you can run individual steps of the pipeline with command-line arguments as shown below:
+
+### 1. Rename Submissions
+Reconcile code and report downloads, renaming by student name.
+```
+autograde rename -c <submissions-zip> -r <reports-dir-or-zip> -o <output-dir>
+```
+**Options:**
+- `-c, --code` Path to submissions ZIP
+- `-r, --reports` Path to reports directory or ZIP
+- `-o, --output` Output directory for renamed submissions
+- `--force` Overwrite existing outputs
+
+### 2. Normalise Code Roots
+Standardize extracted code roots for downstream testing.
+```
+autograde normalise -i <renamed-submissions-dir> -s <starter-zip>
+```
+**Options:**
+- `-i, --input` Directory of renamed submissions
+- `-s, --starter` Path to starter code ZIP
+- `--force` Re-normalise all submissions
+
+### 3. Full Preprocessing Pipeline
+Run the end-to-end pipeline with audit trail:
+```
+autograde run -c <submissions-zip> -r <reports-dir-or-zip> -s <starter-zip>
+```
+**Options:**
+- `-c, --code` Path to submissions ZIP
+- `-r, --reports` Path to reports directory or ZIP
+- `-s, --starter` Path to starter code ZIP
+- `--force` Reprocess all submissions
+
+### Example Commands
+```
+autograde rename -c data/submissions.zip -r data/reports.zip
+autograde normalise -i data/renamed -s data/starter.zip
+autograde run -c data/submissions.zip -r data/reports.zip -s data/starter.zip
+```
+
+## Output & Audit
+- Existing submissions are skipped unless `--force` is used
+- Only new or changed submissions are processed
+- Detailed audit logs are written to `<output>/.autograde/audit/`
+
+## Data Locality & Privacy
+All processing is performed locally. No student data is uploaded or shared externally.
+

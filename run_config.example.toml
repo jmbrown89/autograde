@@ -1,0 +1,68 @@
+# Example autograde run config
+
+# Usage:
+#   autograde run -C run_config.example.toml
+#
+# All file and directory paths below are resolved relative to this config file's location (unless absolute).
+
+[sources]
+code = "data/code.zip"
+reports = "data/reports.zip"
+starter = "data/CMP1140-LeaderboardStarter-master.zip"
+
+[run]
+output = "data/code_renamed"
+force = false
+dry_run = false
+limit = 5
+# Optional alternate to inline [[steps]] below.
+# If set, this external config is used for validation instead.
+# validate_config = "data/cmp1140_config.toml"
+
+[validate]
+# Optional working directory under each student's code directory
+# working_dir = "Leaderboard.App"
+
+[normalise]
+# Optional assessment-specific root expectations used by normalisation checks.
+# If omitted, starter zip structure is used.
+expected_root_entries = [
+	"Directory.Build.props",
+	"Leaderboard.slnx",
+	"Leaderboard.App",
+	"Leaderboard.Core",
+]
+
+# At least one of these must exist in the chosen root.
+required_root_patterns = ["*.sln", "*.slnx"]
+
+[diff]
+# When enabled, run generates per-student code_diff.md reports and
+# data/code_renamed/code_diff_summary.json.
+enabled = true
+# Optional: only diff matching files, e.g. C# source only.
+include_globs = ["*.cs"]
+# Optional: also generate code_diff.pdf for each student using Python markdown + weasyprint
+pdf = true
+
+[report]
+# When enabled, generates cohort_report.csv in the output directory after
+# all other pipeline stages complete.
+enabled = true
+
+[[steps]]
+name = "build"
+type = "command"
+run = "dotnet build"
+timeout = 120
+
+[[steps]]
+name = "test"
+type = "command"
+run = "dotnet test --project Leaderboard.App"
+
+[[steps]]
+name = "expected output"
+type = "diff"
+run = "dotnet run --project Leaderboard.App"
+expected = "expected_output.txt"
