@@ -1,10 +1,16 @@
 """Command-line interface for autograde"""
 
+import json
 import logging
 from datetime import datetime, timezone
 from pathlib import Path
 
 import click
+
+try:
+    import tomllib
+except ImportError:
+    tomllib = None  # type: ignore[assignment]
 
 from .core import AuditTrail
 from .runners import normalise_submissions, rename_submissions, validate_submissions
@@ -18,6 +24,30 @@ def _configure_logging(verbose: bool) -> None:
         format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
         force=True,
     )
+
+
+def _load_config(config_path: Path) -> dict:
+    suffix = config_path.suffix.lower()
+    if suffix == ".json":
+        with open(config_path, encoding="utf-8") as fh:
+            return json.load(fh)
+
+    if suffix == ".toml":
+        if tomllib is None:
+            raise RuntimeError(
+                "TOML config requires Python 3.11+ or the tomli package."
+            )
+        with open(config_path, "rb") as fh:
+            return tomllib.load(fh)
+
+    raise ValueError("Unsupported config format. Use .toml or .json")
+
+
+def _cfg_value(cfg: dict, section: str, key: str):
+    section_data = cfg.get(section)
+    if isinstance(section_data, dict) and key in section_data:
+        return section_data[key]
+    return cfg.get(key)
 
 
 @click.group()
@@ -245,8 +275,16 @@ def normalise(input_arg, input_opt, starter, dry_run, limit, verbose):
     "-c",
     "--code",
     type=click.Path(exists=True, path_type=Path),
-    required=True,
+    required=False,
     help="Path to Blackboard bulk code submission ZIP",
+)
+@click.option(
+    "-C",
+    "--config",
+    "run_config",
+    type=click.Path(exists=True, dir_okay=False, path_type=Path),
+    default=None,
+    help="Path to run config file (.toml/.json) with sources and pipeline options",
 )
 @click.option(
     "-r",
@@ -292,7 +330,24 @@ def normalise(input_arg, input_opt, starter, dry_run, limit, verbose):
     is_flag=True,
     help="Enable verbose logging",
 )
-def run(code, reports, output, starter, force, dry_run, limit, verbose):
+@click.option(
+    "--validate-config",
+    type=click.Path(exists=True, dir_okay=False, path_type=Path),
+    default=None,
+    help="Optional validate config; when set, run validate after normalise",
+)
+def run(
+    code,
+    run_config,
+    reports,
+    output,
+    starter,
+    force,
+    dry_run,
+    limit,
+    verbose,
+    validate_config,
+):
     """
     Run the preprocessing pipeline with an audit trail.
 
@@ -303,6 +358,36 @@ def run(code, reports, output, starter, force, dry_run, limit, verbose):
     Use --force to reprocess all submissions.
     """
     _configure_logging(verbose)
+
+    cfg = _load_config(run_config) if run_config else {}
+
+    code = code or _cfg_value(cfg, "sources", "code")
+    reports = reports or _cfg_value(cfg, "sources", "reports")
+    starter = starter or _cfg_value(cfg, "sources", "starter")
+    output = output or _cfg_value(cfg, "run", "output")
+    limit = limit if limit is not None else _cfg_value(cfg, "run", "limit")
+    if limit is not None:
+        limit = int(limit)
+    force = force or bool(_cfg_value(cfg, "run", "force"))
+    dry_run = dry_run or bool(_cfg_value(cfg, "run", "dry_run"))
+    validate_config = (
+        validate_config
+        or _cfg_value(cfg, "validate", "config")
+        or _cfg_value(cfg, "run", "validate_config")
+    )
+
+    if code is None:
+        raise click.UsageError(
+            "Missing code zip. Provide --code or set sources.code in --config."
+        )
+
+    code = Path(code)
+    if reports is not None:
+        reports = Path(reports)
+    if starter is not None:
+        starter = Path(starter)
+    if validate_config is not None:
+        validate_config = Path(validate_config)
 
     output_dir = output or (code.parent / f"{code.stem}_renamed")
     output_dir = Path(output_dir)
@@ -319,6 +404,8 @@ def run(code, reports, output, starter, force, dry_run, limit, verbose):
             "force": force,
             "dry_run": dry_run,
             "limit": limit,
+            "run_config": str(run_config) if run_config else None,
+            "validate_config": str(validate_config) if validate_config else None,
         },
     )
 
@@ -391,14 +478,51 @@ def run(code, reports, output, starter, force, dry_run, limit, verbose):
             },
         )
 
+        validate_summary = None
+        if validate_config is not None:
+            validate_started = datetime.now(timezone.utc).isoformat()
+            validate_summary = validate_submissions(
+                submissions_dir=str(output_dir),
+                config_file=str(validate_config),
+                force=force,
+                only_students=target_students,
+                limit=limit,
+            )
+            validate_finished = datetime.now(timezone.utc).isoformat()
+
+            audit.add_step(
+                name="validate",
+                status="success",
+                started_at=validate_started,
+                finished_at=validate_finished,
+                details={
+                    "total_students": validate_summary.total_students,
+                    "passed_students": validate_summary.passed_students,
+                    "failed_students": validate_summary.failed_students,
+                    "errored_students": validate_summary.errored_students,
+                    "skipped_students": validate_summary.skipped_students,
+                    "summary_file": str(
+                        Path(validate_summary.submissions_dir)
+                        / "validate_summary.json"
+                    ),
+                },
+            )
+
         audit_file = audit.finish(status="success")
+        validate_msg = ""
+        if validate_summary is not None:
+            validate_msg = (
+                f" Validate passed: {validate_summary.passed_students}/"
+                f"{validate_summary.total_students}."
+            )
         click.echo(
             click.style(
                 (
                     "✓ Pipeline complete. "
                     f"Rename processed: {rename_summary.processed_submissions}, "
                     f"skipped: {rename_summary.skipped_existing}. "
-                    f"Normalise flattened: {normalise_summary.flattened_students}.\n"
+                    f"Normalise flattened: {normalise_summary.flattened_students}."
+                    f"{validate_msg}\n"
                     f"Audit: {audit_file}"
                 ),
                 fg="green",

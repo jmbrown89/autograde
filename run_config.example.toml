@@ -1,0 +1,21 @@
+# Example autograde run config
+# Usage:
+#   autograde run -C run_config.example.toml
+
+[sources]
+code = "data/code.zip"
+reports = "data/reports.zip"
+starter = "data/CMP1140-LeaderboardStarter-master.zip"
+
+[run]
+output = "data/code_renamed"
+force = false
+dry_run = false
+limit = 5
+# Optional: same as --validate-config
+validate_config = "data/cmp1140_config.toml"
+
+[validate]
+# Optional alternate location for validation config.
+# If set, run performs rename + normalise + validate in one command.
+config = "data/cmp1140_config.toml"
