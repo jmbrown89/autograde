@@ -280,3 +280,39 @@ def test_normalise_requires_solution_file_and_structure_match(tmp_path: Path) ->
     assert summary.flattened_students == 0
     assert summary.results[0].status == "structure-mismatch"
     assert (wrapper / "Directory.Build.props").is_file()
+
+
+def test_normalise_selects_valid_interior_root(tmp_path: Path) -> None:
+    submissions_dir = tmp_path / "code_renamed"
+    code_dir = submissions_dir / "Jane_Doe_(22222222)" / "code"
+    outer = code_dir / "OuterWrapper"
+    inner = outer / "cmp1140-2526-assessment-item-1-leaderboard-application-CMP1140-LeaderboardStarter-master"
+    inner.mkdir(parents=True)
+
+    (inner / "Directory.Build.props").write_text("<Project />", encoding="utf-8")
+    (inner / "Leaderboard.slnx").write_text("solution", encoding="utf-8")
+    (inner / "Leaderboard.App").mkdir()
+    (inner / "Leaderboard.App" / "Program.cs").write_text(
+        "class Program {}", encoding="utf-8"
+    )
+
+    starter_zip = tmp_path / "starter.zip"
+    _write_zip(
+        starter_zip,
+        {
+            "CMP1140-LeaderboardStarter-master/Directory.Build.props": "<Project />",
+            "CMP1140-LeaderboardStarter-master/Leaderboard.slnx": "solution",
+            "CMP1140-LeaderboardStarter-master/Leaderboard.App/Program.cs": "class Program {}",
+        },
+    )
+
+    summary = normalise_submissions(
+        submissions_dir=str(submissions_dir),
+        starter_zip=str(starter_zip),
+    )
+
+    assert summary.total_students == 1
+    assert summary.flattened_students == 1
+    assert summary.results[0].status == "flattened"
+    assert (code_dir / "Leaderboard.slnx").is_file()
+    assert not outer.exists()

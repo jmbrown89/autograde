@@ -86,7 +86,9 @@ class SubmissionNormaliser:
                 f"Submissions directory not found: {submissions_dir}"
             )
 
-        student_dirs = sorted([p for p in submissions_dir.iterdir() if p.is_dir()])
+        student_dirs = sorted(
+            [p for p in submissions_dir.iterdir() if p.is_dir() and not p.name.startswith(".")]
+        )
         if only_students is not None:
             student_dirs = [p for p in student_dirs if p.name in only_students]
         if limit is not None:
@@ -222,8 +224,8 @@ class SubmissionNormaliser:
         top_level_dirs = [p for p in top_level_entries if p.is_dir()]
         top_level_files = [p for p in top_level_entries if p.is_file()]
 
-        # Common case: exactly one wrapper directory and no root files.
-        if len(top_level_dirs) == 1 and not top_level_files:
+        # Common case without starter expectations: unwrap one wrapper directory.
+        if len(top_level_dirs) == 1 and not top_level_files and not self.expected_root_entries:
             return top_level_dirs[0]
 
         if not self.expected_root_entries:
