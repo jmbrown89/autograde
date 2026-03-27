@@ -58,6 +58,7 @@ class SubmissionRenamer:
         reports_dir: Optional[Path] = None,
         cleanup: bool = True,
         skip_existing: bool = False,
+        limit: Optional[int] = None,
     ) -> RenameSummary:
         """
         Process bulk submissions and organize by student.
@@ -110,7 +111,9 @@ class SubmissionRenamer:
         )
 
         # Find and process txt metadata files
-        txt_files = list(tmp_dir.glob("*.txt"))
+        txt_files = sorted(tmp_dir.glob("*.txt"))
+        if limit is not None:
+            txt_files = txt_files[:limit]
         logger.info(f"Processing {len(txt_files)} submissions")
 
         errors: Set[str] = set()
@@ -351,6 +354,7 @@ def rename_submissions(
     cleanup: bool = True,
     verbose: bool = False,
     skip_existing: bool = False,
+    limit: Optional[int] = None,
     return_summary: bool = False,
 ) -> Union[str, RenameSummary]:
     """
@@ -373,6 +377,7 @@ def rename_submissions(
         Path(reports_dir) if reports_dir else None,
         cleanup=cleanup,
         skip_existing=skip_existing,
+        limit=limit,
     )
     if return_summary:
         return summary

@@ -58,6 +58,7 @@ class SubmissionNormaliser:
         self,
         submissions_dir: Path,
         only_students: Optional[Set[str]],
+        limit: Optional[int] = None,
     ) -> NormaliseSummary:
         submissions_dir = Path(submissions_dir)
         if not submissions_dir.exists() or not submissions_dir.is_dir():
@@ -68,6 +69,8 @@ class SubmissionNormaliser:
         student_dirs = sorted([p for p in submissions_dir.iterdir() if p.is_dir()])
         if only_students is not None:
             student_dirs = [p for p in student_dirs if p.name in only_students]
+        if limit is not None:
+            student_dirs = student_dirs[:limit]
         results: List[StudentNormaliseResult] = []
 
         for student_dir in tqdm(student_dirs, desc="Normalising submissions"):
@@ -286,6 +289,7 @@ def normalise_submissions(
     starter_zip: Optional[str] = None,
     dry_run: bool = False,
     only_students: Optional[Set[str]] = None,
+    limit: Optional[int] = None,
 ) -> NormaliseSummary:
     normaliser = SubmissionNormaliser(
         starter_zip=Path(starter_zip) if starter_zip else None,
@@ -294,4 +298,5 @@ def normalise_submissions(
     return normaliser.normalise_selected(
         submissions_dir=Path(submissions_dir),
         only_students=only_students,
+        limit=limit,
     )

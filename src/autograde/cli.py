@@ -65,12 +65,19 @@ def cli():
     help="Keep temporary extraction directory",
 )
 @click.option(
+    "-n",
+    "--limit",
+    type=click.IntRange(min=1),
+    default=None,
+    help="Process only the first N submissions (quick mode)",
+)
+@click.option(
     "-v",
     "--verbose",
     is_flag=True,
     help="Enable verbose logging",
 )
-def rename(code_arg, code_opt, output, reports, no_cleanup, verbose):
+def rename(code_arg, code_opt, output, reports, no_cleanup, limit, verbose):
     """
     Organize bulk Blackboard submissions by student name.
 
@@ -111,6 +118,7 @@ def rename(code_arg, code_opt, output, reports, no_cleanup, verbose):
             output_dir=str(output) if output else None,
             cleanup=not no_cleanup,
             verbose=verbose,
+            limit=limit,
         )
         click.echo(
             click.style(
@@ -119,7 +127,7 @@ def rename(code_arg, code_opt, output, reports, no_cleanup, verbose):
         )
     except FileNotFoundError as e:
         click.echo(click.style(f"✗ Error: {e}", fg="red"), err=True)
-        raise click.Exit(1)
+        raise click.exceptions.Exit(1)
     except Exception as e:
         click.echo(
             click.style(f"✗ Error processing submissions: {e}", fg="red"), err=True
@@ -128,7 +136,7 @@ def rename(code_arg, code_opt, output, reports, no_cleanup, verbose):
             import traceback
 
             traceback.print_exc()
-        raise click.Exit(1)
+        raise click.exceptions.Exit(1)
 
 
 @cli.command(short_help="Normalise nested submission directory structures")
@@ -158,12 +166,19 @@ def rename(code_arg, code_opt, output, reports, no_cleanup, verbose):
     help="Analyse and report changes without modifying files",
 )
 @click.option(
+    "-n",
+    "--limit",
+    type=click.IntRange(min=1),
+    default=None,
+    help="Process only the first N student directories (quick mode)",
+)
+@click.option(
     "-v",
     "--verbose",
     is_flag=True,
     help="Enable verbose logging",
 )
-def normalise(input_arg, input_opt, starter, dry_run, verbose):
+def normalise(input_arg, input_opt, starter, dry_run, limit, verbose):
     """
     Normalise student code directory roots for consistency.
 
@@ -191,6 +206,7 @@ def normalise(input_arg, input_opt, starter, dry_run, verbose):
             submissions_dir=str(submissions_dir),
             starter_zip=str(starter) if starter else None,
             dry_run=dry_run,
+            limit=limit,
         )
         summary_file = (
             Path(summary.submissions_dir) / "normalise_summary.dryrun.json"
@@ -212,7 +228,7 @@ def normalise(input_arg, input_opt, starter, dry_run, verbose):
         )
     except FileNotFoundError as e:
         click.echo(click.style(f"✗ Error: {e}", fg="red"), err=True)
-        raise click.Exit(1)
+        raise click.exceptions.Exit(1)
     except Exception as e:
         click.echo(
             click.style(f"✗ Error normalising submissions: {e}", fg="red"), err=True
@@ -221,7 +237,7 @@ def normalise(input_arg, input_opt, starter, dry_run, verbose):
             import traceback
 
             traceback.print_exc()
-        raise click.Exit(1)
+        raise click.exceptions.Exit(1)
 
 
 @cli.command(short_help="Run rename + normalise pipeline with audit trail")
@@ -264,12 +280,19 @@ def normalise(input_arg, input_opt, starter, dry_run, verbose):
     help="Run normalisation in dry-run mode",
 )
 @click.option(
+    "-n",
+    "--limit",
+    type=click.IntRange(min=1),
+    default=None,
+    help="Process only the first N submissions across pipeline stages",
+)
+@click.option(
     "-v",
     "--verbose",
     is_flag=True,
     help="Enable verbose logging",
 )
-def run(code, reports, output, starter, force, dry_run, verbose):
+def run(code, reports, output, starter, force, dry_run, limit, verbose):
     """
     Run the preprocessing pipeline with an audit trail.
 
@@ -295,6 +318,7 @@ def run(code, reports, output, starter, force, dry_run, verbose):
             "starter": str(starter) if starter else None,
             "force": force,
             "dry_run": dry_run,
+            "limit": limit,
         },
     )
 
@@ -307,6 +331,7 @@ def run(code, reports, output, starter, force, dry_run, verbose):
             cleanup=True,
             verbose=verbose,
             skip_existing=not force,
+            limit=limit,
             return_summary=True,
         )
         rename_finished = datetime.now(timezone.utc).isoformat()
@@ -328,14 +353,11 @@ def run(code, reports, output, starter, force, dry_run, verbose):
             },
         )
 
-        if force:
-            target_students = None
-        else:
-            target_students = {
-                result.student
-                for result in rename_summary.results
-                if result.status.startswith("processed")
-            }
+        target_students = {
+            result.student
+            for result in rename_summary.results
+            if result.status.startswith("processed")
+        }
 
         normalise_started = datetime.now(timezone.utc).isoformat()
         normalise_summary = normalise_submissions(
@@ -343,6 +365,7 @@ def run(code, reports, output, starter, force, dry_run, verbose):
             starter_zip=str(starter) if starter else None,
             dry_run=dry_run,
             only_students=target_students,
+            limit=limit,
         )
         normalise_finished = datetime.now(timezone.utc).isoformat()
 
@@ -389,7 +412,7 @@ def run(code, reports, output, starter, force, dry_run, verbose):
             import traceback
 
             traceback.print_exc()
-        raise click.Exit(1)
+        raise click.exceptions.Exit(1)
 
 
 @cli.command(short_help="Run validation steps against normalised submissions")
@@ -415,12 +438,19 @@ def run(code, reports, output, starter, force, dry_run, verbose):
     help="Re-validate submissions even if results already exist",
 )
 @click.option(
+    "-n",
+    "--limit",
+    type=click.IntRange(min=1),
+    default=None,
+    help="Validate only the first N student directories (quick mode)",
+)
+@click.option(
     "-v",
     "--verbose",
     is_flag=True,
     help="Enable verbose logging",
 )
-def validate(submissions_dir, config_file, force, verbose):
+def validate(submissions_dir, config_file, force, limit, verbose):
     """
     Run configurable validation steps against normalised submissions.
 
@@ -459,6 +489,7 @@ def validate(submissions_dir, config_file, force, verbose):
     \b
         autograde validate -i data/code_renamed -c validate.toml
         autograde validate -i data/code_renamed -c validate.toml --force
+        autograde validate -i data/code_renamed -c validate.toml --limit 5
     """
     _configure_logging(verbose)
 
@@ -467,6 +498,7 @@ def validate(submissions_dir, config_file, force, verbose):
             submissions_dir=str(submissions_dir),
             config_file=str(config_file),
             force=force,
+            limit=limit,
         )
         summary_file = Path(summary.submissions_dir) / "validate_summary.json"
         click.echo(
@@ -484,7 +516,7 @@ def validate(submissions_dir, config_file, force, verbose):
         )
     except FileNotFoundError as e:
         click.echo(click.style(f"✗ Error: {e}", fg="red"), err=True)
-        raise click.Exit(1)
+        raise click.exceptions.Exit(1)
     except Exception as e:
         click.echo(
             click.style(f"✗ Validation failed: {e}", fg="red"), err=True
@@ -493,7 +525,7 @@ def validate(submissions_dir, config_file, force, verbose):
             import traceback
 
             traceback.print_exc()
-        raise click.Exit(1)
+        raise click.exceptions.Exit(1)
 
 
 if __name__ == "__main__":
