@@ -3,16 +3,15 @@
 import json
 import logging
 from dataclasses import asdict, dataclass
-from shutil import copy, rmtree
 from pathlib import Path
+from shutil import copy, rmtree
 from typing import List, Optional, Set, Tuple, Union
 from zipfile import BadZipFile, ZipFile
 
 from tqdm import tqdm
 
-from ..core.submission import parse_blackboard_txt
 from ..core.matcher import NameMatcher
-
+from ..core.submission import parse_blackboard_txt
 
 logger = logging.getLogger(__name__)
 
@@ -106,7 +105,9 @@ class SubmissionRenamer:
         logger.info(f"Organizing submissions to: {output_dir}")
 
         # Load reports if provided
-        reports, tmp_reports_dir = self._collect_reports(reports_dir, submission_zip.parent)
+        reports, tmp_reports_dir = self._collect_reports(
+            reports_dir, submission_zip.parent
+        )
 
         # Find and process txt metadata files
         txt_files = list(tmp_dir.glob("*.txt"))

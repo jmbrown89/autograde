@@ -5,7 +5,6 @@ from difflib import SequenceMatcher
 from pathlib import Path
 from typing import List, Optional, Sequence, Tuple, Union
 
-
 logger = logging.getLogger(__name__)
 
 PathLike = Union[str, Path]
@@ -83,9 +82,7 @@ class NameMatcher:
             return sorted(candidates, key=lambda p: p.name.lower())[0]
         else:
             if verbose:
-                logger.warning(
-                    f"No report found for {first_name} {last_name}"
-                )
+                logger.warning(f"No report found for {first_name} {last_name}")
             return None
 
     def _exact_match(

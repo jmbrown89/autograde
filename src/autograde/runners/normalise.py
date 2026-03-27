@@ -50,7 +50,9 @@ class SubmissionNormaliser:
         self.expected_root_entries: Set[str] = self._load_expected_root_entries()
 
     def normalise(self, submissions_dir: Path) -> NormaliseSummary:
-        return self.normalise_selected(submissions_dir=submissions_dir, only_students=None)
+        return self.normalise_selected(
+            submissions_dir=submissions_dir, only_students=None
+        )
 
     def normalise_selected(
         self,
@@ -59,7 +61,9 @@ class SubmissionNormaliser:
     ) -> NormaliseSummary:
         submissions_dir = Path(submissions_dir)
         if not submissions_dir.exists() or not submissions_dir.is_dir():
-            raise FileNotFoundError(f"Submissions directory not found: {submissions_dir}")
+            raise FileNotFoundError(
+                f"Submissions directory not found: {submissions_dir}"
+            )
 
         student_dirs = sorted([p for p in submissions_dir.iterdir() if p.is_dir()])
         if only_students is not None:
@@ -177,7 +181,9 @@ class SubmissionNormaliser:
 
     def _choose_project_root(self, code_dir: Path) -> Path:
         top_level_entries = [
-            p for p in code_dir.iterdir() if p.name not in _NOISE_DIRS and p.name not in _NOISE_FILES
+            p
+            for p in code_dir.iterdir()
+            if p.name not in _NOISE_DIRS and p.name not in _NOISE_FILES
         ]
         top_level_dirs = [p for p in top_level_entries if p.is_dir()]
         top_level_files = [p for p in top_level_entries if p.is_file()]

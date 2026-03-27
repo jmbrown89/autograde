@@ -1,9 +1,10 @@
 """Command-line interface for autograde"""
 
-import click
 import logging
 from datetime import datetime, timezone
 from pathlib import Path
+
+import click
 
 from .core import AuditTrail
 from .runners import normalise_submissions, rename_submissions
@@ -30,9 +31,7 @@ def cli():
     pass
 
 
-@cli.command(
-    short_help="Organize bulk Blackboard submissions and match reports"
-)
+@cli.command(short_help="Organize bulk Blackboard submissions and match reports")
 @click.argument(
     "code_arg",
     required=False,
@@ -114,7 +113,9 @@ def rename(code_arg, code_opt, output, reports, no_cleanup, verbose):
             verbose=verbose,
         )
         click.echo(
-            click.style(f"✓ Success! Organized submissions in: {output_path}", fg="green")
+            click.style(
+                f"✓ Success! Organized submissions in: {output_path}", fg="green"
+            )
         )
     except FileNotFoundError as e:
         click.echo(click.style(f"✗ Error: {e}", fg="red"), err=True)
@@ -125,6 +126,7 @@ def rename(code_arg, code_opt, output, reports, no_cleanup, verbose):
         )
         if verbose:
             import traceback
+
             traceback.print_exc()
         raise click.Exit(1)
 
@@ -212,9 +214,12 @@ def normalise(input_arg, input_opt, starter, dry_run, verbose):
         click.echo(click.style(f"✗ Error: {e}", fg="red"), err=True)
         raise click.Exit(1)
     except Exception as e:
-        click.echo(click.style(f"✗ Error normalising submissions: {e}", fg="red"), err=True)
+        click.echo(
+            click.style(f"✗ Error normalising submissions: {e}", fg="red"), err=True
+        )
         if verbose:
             import traceback
+
             traceback.print_exc()
         raise click.Exit(1)
 
@@ -317,7 +322,9 @@ def run(code, reports, output, starter, force, dry_run, verbose):
                 "skipped_existing": rename_summary.skipped_existing,
                 "errored_submissions": rename_summary.errored_submissions,
                 "report_matches": rename_summary.report_matches,
-                "summary_file": str(Path(rename_summary.output_dir) / "rename_summary.json"),
+                "summary_file": str(
+                    Path(rename_summary.output_dir) / "rename_summary.json"
+                ),
             },
         )
 
@@ -380,6 +387,7 @@ def run(code, reports, output, starter, force, dry_run, verbose):
         click.echo(click.style(f"Audit: {audit_file}", fg="yellow"), err=True)
         if verbose:
             import traceback
+
             traceback.print_exc()
         raise click.Exit(1)
 

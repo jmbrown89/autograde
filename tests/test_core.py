@@ -1,15 +1,16 @@
 """Unit tests for autograde core modules"""
 
-import pytest
+# Import modules to test
+import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-# Import modules to test
-import sys
+import pytest
+
 sys.path.insert(0, str(Path(__file__).parent.parent / "src"))
 
-from autograde.core.submission import SubmissionMetadata, parse_blackboard_txt
 from autograde.core.matcher import NameMatcher
+from autograde.core.submission import SubmissionMetadata
 
 
 class TestSubmissionMetadata:
