@@ -50,6 +50,11 @@ pdf = true
 # all other pipeline stages complete.
 enabled = true
 
+[cleanup]
+# Optional: remove generated build artifact directories after validation.
+enabled = false
+remove_dirs = ["bin", "obj"]
+
 [[steps]]
 name = "build"
 type = "command"

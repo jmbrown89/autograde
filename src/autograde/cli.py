@@ -15,6 +15,7 @@ except ImportError:
 from .core import AuditTrail
 from .runners import (
     build_report,
+    cleanup_submissions,
     diff_submissions,
     normalise_submissions,
     rename_submissions,
@@ -61,6 +62,7 @@ def _load_config(config_path: Path) -> dict:
         ("validate", ["config"]),
         ("diff", ["starter"]),
         ("report", ["output"]),
+        ("cleanup", []),
     ]:
         if section in cfg:
             for key in keys:
@@ -390,6 +392,12 @@ def normalise(input_arg, input_opt, starter, dry_run, limit, verbose):
     is_flag=True,
     help="Build a cohort CSV report after the pipeline completes",
 )
+@click.option(
+    "--cleanup",
+    "run_cleanup",
+    is_flag=True,
+    help="Remove generated build artifact directories after validation",
+)
 def run(
     code,
     run_config,
@@ -405,6 +413,7 @@ def run(
     diff_pdf,
     validate_config,
     build_cohort_report,
+    run_cleanup,
 ):
     """
     Run the preprocessing pipeline with an audit trail.
@@ -435,11 +444,16 @@ def run(
     force = force or bool(_cfg_value(cfg, "run", "force"))
     dry_run = dry_run or bool(_cfg_value(cfg, "run", "dry_run"))
     diff_report = diff_report or bool(_cfg_value(cfg, "diff", "enabled"))
+    run_cleanup = run_cleanup or bool(_cfg_value(cfg, "cleanup", "enabled"))
     build_cohort_report = build_cohort_report or bool(
         _cfg_value(cfg, "report", "enabled")
     )
     diff_pdf = diff_pdf or bool(_cfg_value(cfg, "diff", "pdf"))
     diff_include_globs_cfg = _cfg_value(cfg, "diff", "include_globs")
+    cleanup_remove_dirs_cfg = _cfg_value(cfg, "cleanup", "remove_dirs")
+    cleanup_remove_dirs = (
+        list(cleanup_remove_dirs_cfg) if cleanup_remove_dirs_cfg else ["bin", "obj"]
+    )
     diff_include_globs = (
         list(diff_include_glob)
         if diff_include_glob
@@ -501,6 +515,8 @@ def run(
             "normalise_required_root_patterns": normalise_required_root_patterns,
             "diff_report": diff_report,
             "diff_include_globs": diff_include_globs,
+            "cleanup": run_cleanup,
+            "cleanup_remove_dirs": cleanup_remove_dirs,
         },
     )
 
@@ -624,6 +640,33 @@ def run(
                 },
             )
 
+        cleanup_summary = None
+        if run_cleanup:
+            cleanup_started = datetime.now(timezone.utc).isoformat()
+            cleanup_summary = cleanup_submissions(
+                submissions_dir=str(output_dir),
+                remove_dirs=cleanup_remove_dirs,
+                only_students=target_students,
+                limit=limit,
+            )
+            cleanup_finished = datetime.now(timezone.utc).isoformat()
+
+            audit.add_step(
+                name="cleanup",
+                status="success",
+                started_at=cleanup_started,
+                finished_at=cleanup_finished,
+                details={
+                    "total_students": cleanup_summary.total_students,
+                    "processed_students": cleanup_summary.processed_students,
+                    "errored_students": cleanup_summary.errored_students,
+                    "removed_paths": cleanup_summary.removed_paths,
+                    "summary_file": str(
+                        Path(cleanup_summary.submissions_dir) / "cleanup_summary.json"
+                    ),
+                },
+            )
+
         diff_summary = None
         if diff_report:
             diff_started = datetime.now(timezone.utc).isoformat()
@@ -674,6 +717,9 @@ def run(
                 f" Validate passed: {validate_summary.passed_students}/"
                 f"{validate_summary.total_students}."
             )
+        cleanup_msg = ""
+        if cleanup_summary is not None:
+            cleanup_msg = f" Cleanup removed: {cleanup_summary.removed_paths}."
         diff_msg = ""
         if diff_summary is not None:
             diff_msg = f" Diff reports: {diff_summary.processed_students}."
@@ -690,6 +736,7 @@ def run(
                     f"Normalise flattened: {normalise_summary.flattened_students}."
                     f"{diff_msg}"
                     f"{validate_msg}"
+                    f"{cleanup_msg}"
                     f"{report_msg}\n"
                     f"Audit: {audit_file}"
                 ),
@@ -895,6 +942,70 @@ def diff(submissions_dir, starter_zip, limit, include_glob, pdf, verbose):
         raise click.exceptions.Exit(1)
     except Exception as e:
         click.echo(click.style(f"✗ Diff failed: {e}", fg="red"), err=True)
+        if verbose:
+            import traceback
+
+            traceback.print_exc()
+        raise click.exceptions.Exit(1)
+
+
+@cli.command(short_help="Remove generated build artifacts from submissions")
+@click.option(
+    "-i",
+    "--input",
+    "submissions_dir",
+    type=click.Path(exists=True, file_okay=False, path_type=Path),
+    required=True,
+    help="Path to submissions directory",
+)
+@click.option(
+    "--remove-dir",
+    "remove_dirs",
+    multiple=True,
+    help="Directory name to remove recursively (repeatable), e.g. bin or obj",
+)
+@click.option(
+    "-n",
+    "--limit",
+    type=click.IntRange(min=1),
+    default=None,
+    help="Clean only the first N student directories",
+)
+@click.option(
+    "-v",
+    "--verbose",
+    is_flag=True,
+    help="Enable verbose logging",
+)
+def cleanup(submissions_dir, remove_dirs, limit, verbose):
+    """
+    Remove generated build artifacts such as bin/ and obj/ from student submissions.
+    """
+    _configure_logging(verbose)
+
+    try:
+        summary = cleanup_submissions(
+            submissions_dir=str(submissions_dir),
+            remove_dirs=list(remove_dirs) if remove_dirs else ["bin", "obj"],
+            limit=limit,
+        )
+        click.echo(
+            click.style(
+                (
+                    "✓ Cleanup complete. "
+                    f"Processed: {summary.processed_students}, "
+                    f"errors: {summary.errored_students}, "
+                    f"removed paths: {summary.removed_paths}.\n"
+                    f"Summary: {Path(summary.submissions_dir) / 'cleanup_summary.json'}"
+                ),
+                fg="green",
+            )
+        )
+    except FileNotFoundError as e:
+        click.echo(click.style(f"✗ Error: {e}", fg="red"), err=True)
+        raise click.exceptions.Exit(1)
+    except Exception as e:
+        click.echo(click.style(f"✗ Cleanup failed: {e}", fg="red"), err=True)
         if verbose:
             import traceback
 

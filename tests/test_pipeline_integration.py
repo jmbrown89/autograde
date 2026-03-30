@@ -11,6 +11,7 @@ from click.testing import CliRunner
 sys.path.insert(0, str(Path(__file__).parent.parent / "src"))
 
 from autograde.cli import cli
+from autograde.runners.cleanup import cleanup_submissions
 from autograde.runners.diff import diff_submissions
 from autograde.runners.normalise import normalise_submissions
 from autograde.runners.rename import rename_submissions
@@ -513,6 +514,53 @@ def test_diff_submissions_can_generate_pdf_reports(tmp_path: Path) -> None:
     assert (
         dataset["output_dir"] / "Jane_Doe_(22222222)" / "submission_report.pdf"
     ).is_file()
+
+
+def test_cleanup_submissions_removes_configured_build_dirs(tmp_path: Path) -> None:
+    submissions_dir = tmp_path / "subs"
+    code_dir = submissions_dir / "Alice_Smith_(11111111)" / "code"
+    (code_dir / "Leaderboard.App" / "bin" / "Debug").mkdir(parents=True)
+    (code_dir / "Leaderboard.App" / "obj" / "Debug").mkdir(parents=True)
+    (code_dir / "Leaderboard.App" / "bin" / "Debug" / "app.dll").write_text(
+        "binary", encoding="utf-8"
+    )
+    (code_dir / "Leaderboard.App" / "obj" / "Debug" / "app.o").write_text(
+        "object", encoding="utf-8"
+    )
+    (code_dir / "Leaderboard.App" / "Program.cs").write_text(
+        "class Program {}", encoding="utf-8"
+    )
+
+    summary = cleanup_submissions(
+        submissions_dir=str(submissions_dir),
+        remove_dirs=["bin", "obj"],
+    )
+
+    assert summary.total_students == 1
+    assert summary.processed_students == 1
+    assert summary.removed_paths == 2
+    assert not (code_dir / "Leaderboard.App" / "bin").exists()
+    assert not (code_dir / "Leaderboard.App" / "obj").exists()
+    assert (code_dir / "Leaderboard.App" / "Program.cs").exists()
+
+
+def test_cleanup_cli_command(tmp_path: Path) -> None:
+    submissions_dir = tmp_path / "subs"
+    code_dir = submissions_dir / "Alice_Smith_(11111111)" / "code"
+    (code_dir / "Leaderboard.App" / "bin" / "Debug").mkdir(parents=True)
+    (code_dir / "Leaderboard.App" / "bin" / "Debug" / "app.dll").write_text(
+        "binary", encoding="utf-8"
+    )
+
+    runner = CliRunner()
+    result = runner.invoke(
+        cli,
+        ["cleanup", "-i", str(submissions_dir), "--remove-dir", "bin"],
+    )
+
+    assert result.exit_code == 0, result.output
+    assert "Cleanup complete" in result.output
+    assert not (code_dir / "Leaderboard.App" / "bin").exists()
 
 
 def test_normalise_requires_solution_file_and_structure_match(tmp_path: Path) -> None:
