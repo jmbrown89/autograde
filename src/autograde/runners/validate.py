@@ -22,6 +22,8 @@ except ImportError:
 
 from tqdm import tqdm
 
+from .student_report import write_student_pipeline_report
+
 logger = logging.getLogger(__name__)
 
 
@@ -276,6 +278,7 @@ class SubmissionValidator:
         with open(results_file, "w") as fh:
             json.dump(asdict(student_result), fh, indent=2)
 
+        write_student_pipeline_report(student_dir)
         return student_result
 
     def validate(
@@ -331,6 +334,7 @@ class SubmissionValidator:
                             steps_failed=steps_failed,
                         )
                     )
+                    write_student_pipeline_report(student_dir)
                 except Exception:
                     pass
                 continue

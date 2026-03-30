@@ -2,10 +2,11 @@
 
 import json
 import logging
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
+from datetime import datetime
 from pathlib import Path
 from shutil import copy, rmtree
-from typing import List, Optional, Set, Tuple, Union
+from typing import Dict, List, Optional, Set, Tuple, Union
 from zipfile import BadZipFile, ZipFile
 
 from tqdm import tqdm
@@ -23,14 +24,19 @@ class RenameStudentResult:
     extracted_files: int
     report_matched: bool
     errors: List[str]
+    discarded_attempts: int = 0
+    selected_attempt_file: Optional[str] = None
+    superseded_attempt_files: List[str] = field(default_factory=list)
 
 
 @dataclass
 class RenameSummary:
     output_dir: str
     total_submissions: int
+    unique_students: int
     processed_submissions: int
     skipped_existing: int
+    superseded_attempts: int
     errored_submissions: int
     report_matches: int
     results: List[RenameStudentResult]
@@ -50,6 +56,21 @@ class SubmissionRenamer:
     def __init__(self, verbose: bool = False):
         self.verbose = verbose
         self.matcher = NameMatcher()
+
+    @staticmethod
+    def _attempt_sort_key(txt_file: Path) -> Tuple[int, str]:
+        marker = "_attempt_"
+        name = txt_file.name
+        if marker in name:
+            suffix = name.split(marker, 1)[1]
+            timestamp = suffix.split(".", 1)[0]
+            timestamp = timestamp[:19]
+            try:
+                parsed = datetime.strptime(timestamp, "%Y-%m-%d-%H-%M-%S")
+                return (1, parsed.isoformat())
+            except ValueError:
+                pass
+        return (0, name)
 
     def rename_all(
         self,
@@ -118,11 +139,59 @@ class SubmissionRenamer:
 
         errors: Set[str] = set()
         results: List[RenameStudentResult] = []
+        submissions_by_student: Dict[str, List[Tuple[Path, object]]] = {}
 
-        for txt_file in tqdm(txt_files, desc="Processing submissions"):
+        for txt_file in txt_files:
+            try:
+                metadata = parse_blackboard_txt(txt_file)
+            except ValueError as e:
+                logger.error(f"Failed to parse {txt_file.name}: {e}")
+                errors.add(txt_file.name)
+                results.append(
+                    RenameStudentResult(
+                        student=txt_file.name,
+                        status="error",
+                        extracted_files=0,
+                        report_matched=False,
+                        errors=[str(e)],
+                        superseded_attempt_files=[],
+                    )
+                )
+                continue
+            submissions_by_student.setdefault(metadata.name_normalized, []).append(
+                (txt_file, metadata)
+            )
+
+        selected_submissions: List[Tuple[Path, object, int, List[str]]] = []
+        superseded_attempts = 0
+        for attempts in submissions_by_student.values():
+            attempts = sorted(
+                attempts,
+                key=lambda item: self._attempt_sort_key(item[0]),
+            )
+            selected_txt, selected_metadata = attempts[-1]
+            superseded = [txt.name for txt, _ in attempts[:-1]]
+            superseded_attempts += len(superseded)
+            selected_submissions.append(
+                (selected_txt, selected_metadata, len(superseded), superseded)
+            )
+
+        selected_submissions = sorted(selected_submissions, key=lambda item: item[0].name)
+
+        for txt_file, metadata, discarded_attempts, superseded_files in tqdm(
+            selected_submissions, desc="Processing submissions"
+        ):
             try:
                 result = self._process_submission(
-                    txt_file, tmp_dir, output_dir, reports, errors, skip_existing
+                    txt_file,
+                    metadata,
+                    tmp_dir,
+                    output_dir,
+                    reports,
+                    errors,
+                    skip_existing,
+                    discarded_attempts,
+                    superseded_files,
                 )
                 results.append(result)
             except Exception as e:
@@ -135,6 +204,7 @@ class SubmissionRenamer:
                         extracted_files=0,
                         report_matched=False,
                         errors=[str(e)],
+                        superseded_attempt_files=[],
                     )
                 )
 
@@ -155,18 +225,27 @@ class SubmissionRenamer:
                 len(errors),
             )
 
-        summary = self._build_summary(output_dir, len(txt_files), results)
+        summary = self._build_summary(
+            output_dir,
+            len(txt_files),
+            len(submissions_by_student),
+            superseded_attempts,
+            results,
+        )
         self._write_summary(output_dir, summary)
         return summary
 
     def _process_submission(
         self,
         txt_file: Path,
+        metadata,
         submission_dir: Path,
         output_dir: Path,
         reports: List[Path],
         errors: Set[str],
         skip_existing: bool,
+        discarded_attempts: int = 0,
+        superseded_files: Optional[List[str]] = None,
     ) -> RenameStudentResult:
         """
         Process a single student submission.
@@ -181,20 +260,6 @@ class SubmissionRenamer:
             │   ├── FirstName_LastName_(ID).txt
             │   └── errors.txt (if any)
         """
-        # Parse submission metadata
-        try:
-            metadata = parse_blackboard_txt(txt_file)
-        except ValueError as e:
-            logger.error(f"Failed to parse {txt_file.name}: {e}")
-            errors.add(txt_file.name)
-            return RenameStudentResult(
-                student=txt_file.name,
-                status="error",
-                extracted_files=0,
-                report_matched=False,
-                errors=[str(e)],
-            )
-
         # Create student directory
         student_dir = output_dir / metadata.name_normalized
         code_dir = student_dir / "code"
@@ -208,6 +273,9 @@ class SubmissionRenamer:
                     extracted_files=0,
                     report_matched=False,
                     errors=[],
+                    discarded_attempts=discarded_attempts,
+                    selected_attempt_file=txt_file.name,
+                    superseded_attempt_files=list(superseded_files or []),
                 )
 
         code_dir.mkdir(parents=True, exist_ok=True)
@@ -266,6 +334,9 @@ class SubmissionRenamer:
             extracted_files=extracted_files,
             report_matched=report_matched,
             errors=local_errors,
+            discarded_attempts=discarded_attempts,
+            selected_attempt_file=txt_file.name,
+            superseded_attempt_files=list(superseded_files or []),
         )
 
     @staticmethod
@@ -314,6 +385,8 @@ class SubmissionRenamer:
     def _build_summary(
         output_dir: Path,
         total_submissions: int,
+        unique_students: int,
+        superseded_attempts: int,
         results: List[RenameStudentResult],
     ) -> RenameSummary:
         processed = sum(1 for r in results if r.status.startswith("processed"))
@@ -324,8 +397,10 @@ class SubmissionRenamer:
         return RenameSummary(
             output_dir=str(output_dir),
             total_submissions=total_submissions,
+            unique_students=unique_students,
             processed_submissions=processed,
             skipped_existing=skipped,
+            superseded_attempts=superseded_attempts,
             errored_submissions=errored,
             report_matches=report_matches,
             results=results,
@@ -336,8 +411,10 @@ class SubmissionRenamer:
         payload = {
             "output_dir": summary.output_dir,
             "total_submissions": summary.total_submissions,
+            "unique_students": summary.unique_students,
             "processed_submissions": summary.processed_submissions,
             "skipped_existing": summary.skipped_existing,
+            "superseded_attempts": summary.superseded_attempts,
             "errored_submissions": summary.errored_submissions,
             "report_matches": summary.report_matches,
             "results": [asdict(result) for result in summary.results],

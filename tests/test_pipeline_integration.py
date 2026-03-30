@@ -15,6 +15,7 @@ from autograde.runners.diff import diff_submissions
 from autograde.runners.normalise import normalise_submissions
 from autograde.runners.rename import rename_submissions
 from autograde.runners.report import build_report
+from autograde.runners.student_report import write_student_pipeline_report
 
 
 def _write_zip(zip_path: Path, files: dict[str, str]) -> None:
@@ -251,6 +252,80 @@ def test_run_command_force_reprocesses_all(tmp_path: Path) -> None:
     assert rename_step["details"]["skipped_existing"] == 0
 
 
+def test_rename_keeps_latest_attempt_and_flags_discarded_attempts(tmp_path: Path) -> None:
+    data_dir = tmp_path / "data"
+    data_dir.mkdir(parents=True, exist_ok=True)
+
+    old_zip_name = (
+        "Assessment Item 1 Supporting Documentation Upload (Code)_11111111_attempt_"
+        "2026-03-24-10-00-00_old.zip"
+    )
+    new_zip_name = (
+        "Assessment Item 1 Supporting Documentation Upload (Code)_11111111_attempt_"
+        "2026-03-25-10-00-00_new.zip"
+    )
+
+    old_zip = data_dir / old_zip_name
+    new_zip = data_dir / new_zip_name
+    _write_zip(old_zip, {"Submission/Leaderboard.App/Program.cs": "class ProgramOld {}\n"})
+    _write_zip(new_zip, {"Submission/Leaderboard.App/Program.cs": "class ProgramNew {}\n"})
+
+    old_txt_name = (
+        "Assessment Item 1 Supporting Documentation Upload (Code)_11111111_attempt_"
+        "2026-03-24-10-00-00.txt"
+    )
+    new_txt_name = (
+        "Assessment Item 1 Supporting Documentation Upload (Code)_11111111_attempt_"
+        "2026-03-25-10-00-00.txt"
+    )
+    old_txt = (
+        "Name: John Smith (11111111)\n"
+        "Date Submitted: Tuesday, 24 March 2026 10:00:00 o'clock GMT\n"
+        f"Filename: {old_zip_name}\n"
+    )
+    new_txt = (
+        "Name: John Smith (11111111)\n"
+        "Date Submitted: Wednesday, 25 March 2026 10:00:00 o'clock GMT\n"
+        f"Filename: {new_zip_name}\n"
+    )
+
+    bulk_zip = data_dir / "code.zip"
+    with ZipFile(bulk_zip, "w") as zf:
+        zf.writestr(old_txt_name, old_txt)
+        zf.writestr(new_txt_name, new_txt)
+        zf.write(old_zip, arcname=old_zip_name)
+        zf.write(new_zip, arcname=new_zip_name)
+
+    output_dir = data_dir / "code_renamed"
+    summary = rename_submissions(
+        submission_zip=str(bulk_zip),
+        output_dir=str(output_dir),
+        return_summary=True,
+    )
+
+    assert summary.total_submissions == 2
+    assert summary.unique_students == 1
+    assert summary.processed_submissions == 1
+    assert summary.superseded_attempts == 1
+    assert len(summary.results) == 1
+    assert summary.results[0].discarded_attempts == 1
+    assert summary.results[0].selected_attempt_file == new_txt_name
+    assert summary.results[0].superseded_attempt_files == [old_txt_name]
+
+    student_dir = output_dir / "John_Smith_(11111111)"
+    assert (student_dir / new_txt_name).is_file()
+    assert not (student_dir / old_txt_name).exists()
+    program = (
+        student_dir / "code" / "Submission" / "Leaderboard.App" / "Program.cs"
+    ).read_text(encoding="utf-8")
+    assert "ProgramNew" in program
+
+    payload = json.loads((output_dir / "rename_summary.json").read_text(encoding="utf-8"))
+    assert payload["unique_students"] == 1
+    assert payload["superseded_attempts"] == 1
+    assert payload["results"][0]["discarded_attempts"] == 1
+
+
 def test_diff_submissions_generates_snippet_reports(tmp_path: Path) -> None:
     dataset = _build_fake_blackboard_dataset(tmp_path)
 
@@ -274,14 +349,18 @@ def test_diff_submissions_generates_snippet_reports(tmp_path: Path) -> None:
     assert summary.processed_students == 2
     assert summary.errored_students == 0
 
-    student_report = dataset["output_dir"] / "John_Smith_(11111111)" / "code_diff.md"
+    student_report = (
+        dataset["output_dir"] / "John_Smith_(11111111)" / "submission_report.md"
+    )
     assert student_report.is_file()
     content = student_report.read_text(encoding="utf-8")
-    assert "Code Diff Report" in content
+    assert "Submission Pipeline Report" in content
+    assert "## Code Changes" in content
     assert "Leaderboard.App/Program.cs" in content
 
     summary_file = dataset["output_dir"] / "code_diff_summary.json"
     assert summary_file.is_file()
+    assert (dataset["output_dir"] / "John_Smith_(11111111)" / "code_diff.json").is_file()
 
 
 def test_diff_submissions_include_globs_filters_files(tmp_path: Path) -> None:
@@ -307,10 +386,133 @@ def test_diff_submissions_include_globs_filters_files(tmp_path: Path) -> None:
     assert summary.total_students == 2
     assert summary.processed_students == 2
 
-    student_report = dataset["output_dir"] / "John_Smith_(11111111)" / "code_diff.md"
+    student_report = (
+        dataset["output_dir"] / "John_Smith_(11111111)" / "submission_report.md"
+    )
     content = student_report.read_text(encoding="utf-8")
     assert "Leaderboard.App/Program.cs" in content
     assert "Directory.Build.props" not in content
+
+
+def test_diff_submissions_ignores_line_ending_only_changes(tmp_path: Path) -> None:
+    submissions_dir = tmp_path / "subs"
+    student_code = submissions_dir / "Alice_Smith_(11111111)" / "code"
+    student_code.mkdir(parents=True)
+
+    starter_zip = tmp_path / "starter.zip"
+    _write_zip(
+        starter_zip,
+        {
+            "starter/Leaderboard.App/Program.cs": "class Program {\n    static void Main() {}\n}\n",
+        },
+    )
+
+    (student_code / "Leaderboard.App").mkdir()
+    (student_code / "Leaderboard.App" / "Program.cs").write_bytes(
+        b"class Program {\r\n    static void Main() {}\r\n}\r\n"
+    )
+
+    summary = diff_submissions(
+        submissions_dir=str(submissions_dir),
+        starter_zip=str(starter_zip),
+    )
+
+    assert summary.total_students == 1
+    assert summary.processed_students == 1
+    assert summary.results[0].changed_files == 0
+
+    diff_json = json.loads(
+        (submissions_dir / "Alice_Smith_(11111111)" / "code_diff.json").read_text(
+            encoding="utf-8"
+        )
+    )
+    assert diff_json["changed_files"] == 0
+
+    content = (
+        submissions_dir / "Alice_Smith_(11111111)" / "submission_report.md"
+    ).read_text(encoding="utf-8")
+    assert "No code differences detected against starter." in content
+
+
+def test_student_report_includes_validation_and_trx_sections(tmp_path: Path) -> None:
+    dataset = _build_fake_blackboard_dataset(tmp_path)
+
+    rename_submissions(
+        submission_zip=str(dataset["bulk_zip"]),
+        reports_dir=str(dataset["reports_zip"]),
+        output_dir=str(dataset["output_dir"]),
+        return_summary=True,
+    )
+    normalise_submissions(
+        submissions_dir=str(dataset["output_dir"]),
+        starter_zip=str(dataset["starter_zip"]),
+    )
+    diff_submissions(
+        submissions_dir=str(dataset["output_dir"]),
+        starter_zip=str(dataset["starter_zip"]),
+    )
+
+    student = dataset["output_dir"] / "John_Smith_(11111111)"
+    _write_validate_results(
+        student,
+        [
+            {
+                "name": "build",
+                "type": "command",
+                "status": "pass",
+                "exit_code": 0,
+                "duration_s": 0.25,
+            },
+            {
+                "name": "test",
+                "type": "command",
+                "status": "fail",
+                "exit_code": 1,
+                "duration_s": 0.5,
+                "stderr": "tests failed",
+            },
+        ],
+    )
+    _write_trx_results(student, failed=True)
+
+    write_student_pipeline_report(student)
+
+    content = (student / "submission_report.md").read_text(encoding="utf-8")
+    assert "## Overview" in content
+    assert "- ✗ Validate: fail" in content
+    assert "  - steps passed: 1/2" in content
+    assert "## Checks" in content
+    assert "- ✓ build: pass (command, exit 0, 0.250s)" in content
+    assert "- ✗ test: fail (command, exit 1, 0.500s) - tests failed" in content
+    assert "## Tests" in content
+    assert "Failed tests:" in content
+    assert "Expected 1 but got 2" in content
+
+
+def test_diff_submissions_can_generate_pdf_reports(tmp_path: Path) -> None:
+    dataset = _build_fake_blackboard_dataset(tmp_path)
+
+    rename_submissions(
+        submission_zip=str(dataset["bulk_zip"]),
+        reports_dir=str(dataset["reports_zip"]),
+        output_dir=str(dataset["output_dir"]),
+        return_summary=True,
+    )
+    normalise_submissions(
+        submissions_dir=str(dataset["output_dir"]),
+        starter_zip=str(dataset["starter_zip"]),
+    )
+
+    diff_submissions(
+        submissions_dir=str(dataset["output_dir"]),
+        starter_zip=str(dataset["starter_zip"]),
+        pdf=True,
+        limit=1,
+    )
+
+    assert (
+        dataset["output_dir"] / "Jane_Doe_(22222222)" / "submission_report.pdf"
+    ).is_file()
 
 
 def test_normalise_requires_solution_file_and_structure_match(tmp_path: Path) -> None:
@@ -397,6 +599,34 @@ def _write_validate_results(student_dir: Path, steps: list[dict]) -> None:
                 "status": overall,
                 "steps": steps,
             }
+        ),
+        encoding="utf-8",
+    )
+
+
+def _write_trx_results(student_dir: Path, failed: bool = False) -> None:
+    trx_dir = student_dir / "code" / "Leaderboard.Tests" / "TestResults"
+    trx_dir.mkdir(parents=True, exist_ok=True)
+    outcome = "Failed" if failed else "Passed"
+    failed_count = "1" if failed else "0"
+    passed_count = "0" if failed else "1"
+    error_info = (
+        "<Output><ErrorInfo><Message>Expected 1 but got 2</Message></ErrorInfo></Output>"
+        if failed
+        else ""
+    )
+    (trx_dir / "TestResults.trx").write_text(
+        (
+            '<?xml version="1.0" encoding="utf-8"?>\n'
+            '<TestRun xmlns="http://microsoft.com/schemas/VisualStudio/TeamTest/2010">\n'
+            "  <Results>\n"
+            f'    <UnitTestResult testName="Leaderboard.Tests.SampleTests.TestA" duration="00:00:00.1230000" outcome="{outcome}">{error_info}</UnitTestResult>\n'
+            "  </Results>\n"
+            '  <ResultSummary outcome="Completed">\n'
+            f'    <Counters total="1" executed="1" passed="{passed_count}" failed="{failed_count}" error="0" timeout="0" />\n'
+            "    <Output><StdOut>sample stdout</StdOut></Output>\n"
+            "  </ResultSummary>\n"
+            "</TestRun>\n"
         ),
         encoding="utf-8",
     )

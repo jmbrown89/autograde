@@ -37,12 +37,12 @@ expected_root_entries = [
 required_root_patterns = ["*.sln", "*.slnx"]
 
 [diff]
-# When enabled, run generates per-student code_diff.md reports and
+# When enabled, run generates per-student submission_report.md reports and
 # data/code_renamed/code_diff_summary.json.
 enabled = true
 # Optional: only diff matching files, e.g. C# source only.
 include_globs = ["*.cs"]
-# Optional: also generate code_diff.pdf for each student using Python markdown + weasyprint
+# Optional: also generate submission_report.pdf for each student
 pdf = true
 
 [report]

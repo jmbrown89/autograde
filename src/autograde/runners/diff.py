@@ -4,6 +4,9 @@ from __future__ import annotations
 
 import json
 import logging
+import shutil
+import subprocess
+import tempfile
 from dataclasses import asdict, dataclass
 from difflib import unified_diff
 from fnmatch import fnmatch
@@ -12,6 +15,12 @@ from typing import Dict, List, Optional, Set
 from zipfile import ZipFile
 
 from tqdm import tqdm
+
+from .student_report import (
+    REPORT_MARKDOWN_NAME,
+    REPORT_PDF_NAME,
+    write_student_pipeline_report,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -111,7 +120,7 @@ class SubmissionDiffer:
                     modified_files=0,
                     removed_files=0,
                     changed_files=0,
-                    report_file=str(student_dir / "code_diff.md"),
+                    report_file=str(student_dir / REPORT_MARKDOWN_NAME),
                     error=str(exc),
                 )
             results.append(result)
@@ -138,8 +147,10 @@ class SubmissionDiffer:
 
         student_files = self._load_student_files(code_dir)
         diffs = self._build_diffs(self.starter_files, student_files)
-        report_path = student_dir / "code_diff.md"
-        self._write_report(report_path, student_dir.name, diffs)
+        report_path = student_dir / REPORT_MARKDOWN_NAME
+        diff_json_path = student_dir / "code_diff.json"
+        self._write_diff_json(diff_json_path, student_dir.name, diffs)
+        write_student_pipeline_report(student_dir)
 
         added = sum(1 for d in diffs if d.status == "added")
         modified = sum(1 for d in diffs if d.status == "modified")
@@ -231,10 +242,11 @@ class SubmissionDiffer:
         if b"\x00" in data:
             return None
         try:
-            return data.decode("utf-8")
+            text = data.decode("utf-8-sig")
         except UnicodeDecodeError:
             logger.debug("Skipping non-utf8 file in diff: %s", rel)
             return None
+        return text.replace("\r\n", "\n").replace("\r", "\n")
 
     def _build_diffs(
         self,
@@ -301,54 +313,172 @@ class SubmissionDiffer:
         return results
 
     @staticmethod
-    def _write_report(
+    def _write_diff_json(
         report_path: Path, student: str, diffs: List[DiffFileResult]
     ) -> None:
-        lines: List[str] = []
-        lines.append(f"# Code Diff Report: {student}\n")
-
-        added = sum(1 for d in diffs if d.status == "added")
-        modified = sum(1 for d in diffs if d.status == "modified")
-        removed = sum(1 for d in diffs if d.status == "removed")
-
-        lines.append(f"- Changed files: {len(diffs)}")
-        lines.append(f"- Added: {added}")
-        lines.append(f"- Modified: {modified}")
-        lines.append(f"- Removed: {removed}\n")
-
-        if not diffs:
-            lines.append("No code differences detected against starter.\n")
-        else:
-            for diff in diffs:
-                lines.append(f"## {diff.path} ({diff.status})")
-                lines.append(
-                    f"Insertions: {diff.insertions}, Deletions: {diff.deletions}\n"
-                )
-                lines.append("```diff")
-                lines.append(diff.snippet.rstrip("\n"))
-                lines.append("```")
-                lines.append("")
-
-        report_path.write_text("\n".join(lines), encoding="utf-8")
+        payload = {
+            "student": student,
+            "changed_files": len(diffs),
+            "added_files": sum(1 for d in diffs if d.status == "added"),
+            "modified_files": sum(1 for d in diffs if d.status == "modified"),
+            "removed_files": sum(1 for d in diffs if d.status == "removed"),
+            "diffs": [asdict(diff) for diff in diffs],
+        }
+        report_path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
 
 
-def _md_to_pdf(md_path, pdf_path):
-    try:
-        import markdown
-        import pdfkit
-    except ImportError:
-        print(
-            "✗ PDF generation requires 'markdown' and 'pdfkit'. Install with: pip install markdown pdfkit\nAlso install wkhtmltopdf from https://wkhtmltopdf.org/downloads.html and ensure it is in your PATH."
-        )
+_REPORT_PDF_CSS = """
+body {
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
+  color: #24292f;
+  background: #ffffff;
+  line-height: 1.55;
+  margin: 0 auto;
+  max-width: 900px;
+  padding: 28px 32px 56px;
+  font-size: 13px;
+}
+h1, h2, h3 { color: #1f2328; line-height: 1.25; margin-top: 1.6em; }
+h1 { font-size: 2em; border-bottom: 1px solid #d0d7de; padding-bottom: 0.3em; }
+h2 { font-size: 1.5em; border-bottom: 1px solid #d0d7de; padding-bottom: 0.25em; }
+h3 { font-size: 1.2em; }
+code, pre { font-family: "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace; }
+pre {
+  background: #f6f8fa;
+  border: 1px solid #d0d7de;
+  border-radius: 6px;
+  padding: 12px 14px;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  font-size: 10.5px;
+  line-height: 1.35;
+}
+code {
+  background: rgba(175,184,193,0.2);
+  border-radius: 4px;
+  padding: 0.15em 0.35em;
+  font-size: 0.92em;
+}
+pre code {
+  background: transparent;
+  padding: 0;
+  font-size: inherit;
+}
+pre.sourceCode.diff,
+pre > code.sourceCode.diff {
+  color: #111111;
+}
+pre.sourceCode.diff span,
+pre > code.sourceCode.diff span {
+  color: #111111 !important;
+  font-style: normal !important;
+  font-weight: 400 !important;
+}
+pre.sourceCode.diff span.st,
+pre > code.sourceCode.diff span.st {
+  color: #c62828 !important;
+}
+pre.sourceCode.diff span.va,
+pre > code.sourceCode.diff span.va {
+  color: #2e7d32 !important;
+}
+pre.sourceCode.diff span.dt,
+pre.sourceCode.diff span.kw,
+pre > code.sourceCode.diff span.dt,
+pre > code.sourceCode.diff span.kw {
+  color: #111111 !important;
+}
+blockquote {
+  color: #57606a;
+  border-left: 0.25em solid #d0d7de;
+  padding: 0 1em;
+  margin: 0;
+}
+table {
+  border-collapse: collapse;
+  width: 100%;
+}
+table th, table td {
+  border: 1px solid #d0d7de;
+  padding: 6px 13px;
+}
+ul, ol { padding-left: 1.5em; }
+.sourceCode { background: #f6f8fa; }
+@page {
+  size: A4;
+  margin: 20mm;
+}
+"""
+
+
+def _md_to_pdf(md_path: Path, pdf_path: Path) -> None:
+    pandoc = shutil.which("pandoc")
+    if pandoc is None:
+        print("✗ PDF generation requires pandoc to be installed and on PATH.")
         return
-    text = Path(md_path).read_text(encoding="utf-8")
-    html = markdown.markdown(text, extensions=["fenced_code", "codehilite"])
-    try:
-        pdfkit.from_string(html, str(pdf_path))
-    except OSError as e:
-        print(
-            f"✗ PDF generation failed: {e}\nMake sure wkhtmltopdf is installed and in your PATH."
-        )
+    title = md_path.stem.replace("_", " ").title()
+
+    with tempfile.TemporaryDirectory(prefix="autograde-report-") as tmp:
+        tmp_path = Path(tmp)
+        html_path = tmp_path / "report.html"
+        css_path = tmp_path / "report.css"
+        css_path.write_text(_REPORT_PDF_CSS, encoding="utf-8")
+
+        html_cmd = [
+            pandoc,
+            str(md_path),
+            "--from=gfm",
+            "--to=html5",
+            "--standalone",
+            "--highlight-style=pygments",
+            "--metadata",
+            f"title={title}",
+            f"--css={css_path.name}",
+            f"--output={html_path}",
+        ]
+        subprocess.run(html_cmd, check=True)
+
+        chrome = shutil.which("google-chrome") or shutil.which("chromium")
+        if chrome is not None:
+            chrome_cmd = [
+                chrome,
+                "--headless",
+                "--disable-gpu",
+                "--no-sandbox",
+                f"--print-to-pdf={pdf_path}",
+                html_path.as_uri(),
+            ]
+            try:
+                subprocess.run(
+                    chrome_cmd,
+                    check=True,
+                    capture_output=True,
+                    text=True,
+                )
+                return
+            except Exception:
+                logger.warning(
+                    "Chrome PDF rendering failed for %s; falling back to pdflatex",
+                    md_path,
+                )
+
+        pdf_engine = shutil.which("xelatex") and "xelatex" or "pdflatex"
+        try:
+            latex_cmd = [
+                pandoc,
+                str(md_path),
+                "--from=gfm",
+                f"--pdf-engine={pdf_engine}",
+                "--highlight-style=pygments",
+                "--metadata",
+                f"title={title}",
+                "-V",
+                "geometry:margin=20mm",
+                f"--output={pdf_path}",
+            ]
+            subprocess.run(latex_cmd, check=True)
+        except Exception as e:
+            print(f"✗ PDF generation failed: {e}")
 
 
 def diff_submissions(
@@ -369,6 +499,6 @@ def diff_submissions(
         for result in summary.results:
             if result.status == "success":
                 md_path = Path(result.report_file)
-                pdf_path = md_path.with_suffix(".pdf")
+                pdf_path = md_path.parent / REPORT_PDF_NAME
                 _md_to_pdf(md_path, pdf_path)
     return summary

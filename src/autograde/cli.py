@@ -373,7 +373,7 @@ def normalise(input_arg, input_opt, starter, dry_run, limit, verbose):
 @click.option(
     "--diff-pdf",
     is_flag=True,
-    help="Also generate code_diff.pdf for each student using Python markdown + weasyprint",
+    help="Also generate submission_report.pdf for each student",
 )
 @click.option(
     "--validate-config",
@@ -525,8 +525,10 @@ def run(
             finished_at=rename_finished,
             details={
                 "total_submissions": rename_summary.total_submissions,
+                "unique_students": rename_summary.unique_students,
                 "processed_submissions": rename_summary.processed_submissions,
                 "skipped_existing": rename_summary.skipped_existing,
+                "superseded_attempts": rename_summary.superseded_attempts,
                 "errored_submissions": rename_summary.errored_submissions,
                 "report_matches": rename_summary.report_matches,
                 "summary_file": str(
@@ -583,34 +585,6 @@ def run(
             },
         )
 
-        diff_summary = None
-        if diff_report:
-            diff_started = datetime.now(timezone.utc).isoformat()
-            diff_summary = diff_submissions(
-                submissions_dir=str(output_dir),
-                starter_zip=str(starter),
-                only_students=target_students,
-                limit=limit,
-                include_globs=diff_include_globs,
-                pdf=diff_pdf,
-            )
-            diff_finished = datetime.now(timezone.utc).isoformat()
-
-            audit.add_step(
-                name="diff",
-                status="success",
-                started_at=diff_started,
-                finished_at=diff_finished,
-                details={
-                    "total_students": diff_summary.total_students,
-                    "processed_students": diff_summary.processed_students,
-                    "errored_students": diff_summary.errored_students,
-                    "summary_file": str(
-                        Path(diff_summary.submissions_dir) / "code_diff_summary.json"
-                    ),
-                },
-            )
-
         validate_summary = None
         if validate_config is not None or inline_validate_config_data is not None:
             validate_started = datetime.now(timezone.utc).isoformat()
@@ -650,6 +624,34 @@ def run(
                 },
             )
 
+        diff_summary = None
+        if diff_report:
+            diff_started = datetime.now(timezone.utc).isoformat()
+            diff_summary = diff_submissions(
+                submissions_dir=str(output_dir),
+                starter_zip=str(starter),
+                only_students=target_students,
+                limit=limit,
+                include_globs=diff_include_globs,
+                pdf=diff_pdf,
+            )
+            diff_finished = datetime.now(timezone.utc).isoformat()
+
+            audit.add_step(
+                name="diff",
+                status="success",
+                started_at=diff_started,
+                finished_at=diff_finished,
+                details={
+                    "total_students": diff_summary.total_students,
+                    "processed_students": diff_summary.processed_students,
+                    "errored_students": diff_summary.errored_students,
+                    "summary_file": str(
+                        Path(diff_summary.submissions_dir) / "code_diff_summary.json"
+                    ),
+                },
+            )
+
         report_summary = None
         if build_cohort_report:
             report_summary = build_report(submissions_dir=output_dir)
@@ -683,7 +685,8 @@ def run(
                 (
                     "✓ Pipeline complete. "
                     f"Rename processed: {rename_summary.processed_submissions}, "
-                    f"skipped: {rename_summary.skipped_existing}. "
+                    f"skipped: {rename_summary.skipped_existing}, "
+                    f"older attempts discarded: {rename_summary.superseded_attempts}. "
                     f"Normalise flattened: {normalise_summary.flattened_students}."
                     f"{diff_msg}"
                     f"{validate_msg}"
@@ -847,7 +850,7 @@ def validate(submissions_dir, config_file, force, limit, verbose):
 @click.option(
     "--pdf",
     is_flag=True,
-    help="Also generate code_diff.pdf for each student using markdown-pdf (Node.js)",
+    help="Also generate submission_report.pdf for each student",
 )
 @click.option(
     "-v",
@@ -861,7 +864,7 @@ def diff(submissions_dir, starter_zip, limit, include_glob, pdf, verbose):
 
     For each student:
     - compares text source files in code/ against starter zip contents
-    - writes a code_diff.md report with unified diff snippets
+    - writes a submission_report.md report with pipeline summary and diff snippets
 
     Also writes code_diff_summary.json at the submissions root.
     """
