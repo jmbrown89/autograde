@@ -16,8 +16,11 @@ from .core import AuditTrail
 from .runners import (
     build_report,
     diff_submissions,
+    generate_feedback_from_marking,
     normalise_submissions,
+    prepare_marking_inputs,
     rename_submissions,
+    score_marking_inputs_locally,
     validate_submissions,
     validate_submissions_from_data,
 )
@@ -61,6 +64,7 @@ def _load_config(config_path: Path) -> dict:
         ("validate", ["config"]),
         ("diff", ["starter"]),
         ("report", ["output"]),
+        ("mark", ["briefing", "rubric", "output"]),
     ]:
         if section in cfg:
             for key in keys:
@@ -961,6 +965,295 @@ def report(submissions_dir, output, verbose):
         )
     except Exception as e:
         click.echo(click.style(f"✗ Report failed: {e}", fg="red"), err=True)
+        if verbose:
+            import traceback
+
+            traceback.print_exc()
+        raise click.exceptions.Exit(1)
+
+
+@cli.command(short_help="Prepare structured LLM marking inputs from rubric and evidence")
+@click.option(
+    "-i",
+    "--input",
+    "submissions_dir",
+    type=click.Path(exists=True, file_okay=False, path_type=Path),
+    default=None,
+    help="Path to submissions directory containing per-student reports/results",
+)
+@click.option(
+    "-C",
+    "--config",
+    "mark_config",
+    type=click.Path(exists=True, dir_okay=False, path_type=Path),
+    default=None,
+    help="Optional config file; reads [mark] briefing/rubric/output and [run] output",
+)
+@click.option(
+    "--briefing",
+    type=click.Path(exists=True, dir_okay=False, path_type=Path),
+    default=None,
+    help="Assessment briefing document (.pdf/.txt/.md)",
+)
+@click.option(
+    "--rubric",
+    type=click.Path(exists=True, dir_okay=False, path_type=Path),
+    default=None,
+    help="Marking rubric / CRG document (.pdf/.txt/.md)",
+)
+@click.option(
+    "-o",
+    "--output",
+    type=click.Path(path_type=Path),
+    default=None,
+    help="Output directory for marking prep files (default: <submissions>/.autograde/marking)",
+)
+@click.option(
+    "-n",
+    "--limit",
+    type=click.IntRange(min=1),
+    default=None,
+    help="Prepare marking inputs only for the first N student directories",
+)
+@click.option(
+    "-v",
+    "--verbose",
+    is_flag=True,
+    help="Enable verbose logging",
+)
+def mark(submissions_dir, mark_config, briefing, rubric, output, limit, verbose):
+    """
+    Prepare structured marking inputs for a separate LLM-assisted marking workflow.
+
+    This command is intentionally separate from `autograde run`.
+    It does not execute any model calls. Instead it:
+    - extracts/normalises briefing and rubric materials
+    - builds one structured evidence pack per student
+    - writes prompt-ready JSON files for downstream LLM scoring
+    """
+    _configure_logging(verbose)
+
+    cfg = _load_config(mark_config) if mark_config else {}
+    submissions_dir = submissions_dir or _cfg_value(cfg, "run", "output")
+    briefing = briefing or _cfg_value(cfg, "mark", "briefing")
+    rubric = rubric or _cfg_value(cfg, "mark", "rubric")
+    output = output or _cfg_value(cfg, "mark", "output")
+    limit = limit if limit is not None else _cfg_value(cfg, "mark", "limit")
+    if limit is not None:
+        limit = int(limit)
+
+    if submissions_dir is None:
+        raise click.UsageError(
+            "Missing submissions directory. Provide --input or set run.output in --config."
+        )
+    if briefing is None:
+        raise click.UsageError(
+            "Missing briefing file. Provide --briefing or set mark.briefing in --config."
+        )
+    if rubric is None:
+        raise click.UsageError(
+            "Missing rubric file. Provide --rubric or set mark.rubric in --config."
+        )
+
+    try:
+        summary = prepare_marking_inputs(
+            submissions_dir=str(submissions_dir),
+            briefing_file=str(briefing),
+            rubric_file=str(rubric),
+            output_dir=str(output) if output else None,
+            limit=limit,
+        )
+        click.echo(
+            click.style(
+                (
+                    "✓ Marking inputs prepared. "
+                    f"Students: {summary.total_students}. "
+                    f"Materials: {summary.materials_file}.\n"
+                    f"Output: {summary.output_dir}"
+                ),
+                fg="green",
+            )
+        )
+    except FileNotFoundError as e:
+        click.echo(click.style(f"✗ Error: {e}", fg="red"), err=True)
+        raise click.exceptions.Exit(1)
+
+
+@cli.command(short_help="Score prepared marking inputs locally using Ollama")
+@click.option(
+    "-i",
+    "--input",
+    "submissions_dir",
+    type=click.Path(exists=True, file_okay=False, path_type=Path),
+    default=None,
+    help="Path to submissions directory containing marking prompt files",
+)
+@click.option(
+    "-C",
+    "--config",
+    "mark_config",
+    type=click.Path(exists=True, dir_okay=False, path_type=Path),
+    default=None,
+    help="Optional config file; reads [mark] model and [run] output",
+)
+@click.option(
+    "-m",
+    "--model",
+    type=str,
+    default=None,
+    help="Local Ollama model name, e.g. llama3.1:8b",
+)
+@click.option(
+    "--force",
+    is_flag=True,
+    help="Re-score students even if llm_marking.json already exists",
+)
+@click.option(
+    "-n",
+    "--limit",
+    type=click.IntRange(min=1),
+    default=None,
+    help="Score only the first N student directories",
+)
+@click.option(
+    "-v",
+    "--verbose",
+    is_flag=True,
+    help="Enable verbose logging",
+)
+def score_local(submissions_dir, mark_config, model, force, limit, verbose):
+    """
+    Run local LLM scoring with Ollama against prompt files prepared by `autograde mark`.
+    """
+    _configure_logging(verbose)
+
+    cfg = _load_config(mark_config) if mark_config else {}
+    submissions_dir = submissions_dir or _cfg_value(cfg, "run", "output")
+    model = model or _cfg_value(cfg, "mark", "model")
+    limit = limit if limit is not None else _cfg_value(cfg, "mark", "limit")
+    if limit is not None:
+        limit = int(limit)
+
+    if submissions_dir is None:
+        raise click.UsageError(
+            "Missing submissions directory. Provide --input or set run.output in --config."
+        )
+    if model is None:
+        raise click.UsageError(
+            "Missing local model name. Provide --model or set mark.model in --config."
+        )
+
+    try:
+        summary = score_marking_inputs_locally(
+            submissions_dir=str(submissions_dir),
+            model=str(model),
+            limit=limit,
+            force=force,
+        )
+        click.echo(
+            click.style(
+                (
+                    "✓ Local scoring complete. "
+                    f"Scored: {summary.scored_students}/{summary.total_students}, "
+                    f"errors: {summary.errored_students}.\n"
+                    f"Summary: {summary.summary_file}"
+                ),
+                fg="green",
+            )
+        )
+    except FileNotFoundError as e:
+        click.echo(click.style(f"✗ Error: {e}", fg="red"), err=True)
+        raise click.exceptions.Exit(1)
+
+
+@cli.command(short_help="Generate consistent feedback from llm_marking.json files")
+@click.option(
+    "-i",
+    "--input",
+    "submissions_dir",
+    type=click.Path(exists=True, file_okay=False, path_type=Path),
+    default=None,
+    help="Path to submissions directory containing marking outputs",
+)
+@click.option(
+    "-C",
+    "--config",
+    "mark_config",
+    type=click.Path(exists=True, dir_okay=False, path_type=Path),
+    default=None,
+    help="Optional config file; reads [run] output",
+)
+@click.option(
+    "--force",
+    is_flag=True,
+    help="Regenerate feedback even if feedback.md already exists",
+)
+@click.option(
+    "-n",
+    "--limit",
+    type=click.IntRange(min=1),
+    default=None,
+    help="Generate feedback only for the first N student directories",
+)
+@click.option(
+    "-v",
+    "--verbose",
+    is_flag=True,
+    help="Enable verbose logging",
+)
+def feedback(submissions_dir, mark_config, force, limit, verbose):
+    """
+    Deterministically render per-student feedback from structured LLM marking output.
+    """
+    _configure_logging(verbose)
+
+    cfg = _load_config(mark_config) if mark_config else {}
+    submissions_dir = submissions_dir or _cfg_value(cfg, "run", "output")
+    limit = limit if limit is not None else _cfg_value(cfg, "mark", "limit")
+    if limit is not None:
+        limit = int(limit)
+
+    if submissions_dir is None:
+        raise click.UsageError(
+            "Missing submissions directory. Provide --input or set run.output in --config."
+        )
+
+    try:
+        summary = generate_feedback_from_marking(
+            submissions_dir=str(submissions_dir),
+            limit=limit,
+            force=force,
+        )
+        click.echo(
+            click.style(
+                (
+                    "✓ Feedback generation complete. "
+                    f"Generated: {summary.generated_students}/{summary.total_students}, "
+                    f"errors: {summary.errored_students}.\n"
+                    f"Summary: {summary.summary_file}"
+                ),
+                fg="green",
+            )
+        )
+    except FileNotFoundError as e:
+        click.echo(click.style(f"✗ Error: {e}", fg="red"), err=True)
+        raise click.exceptions.Exit(1)
+    except Exception as e:
+        click.echo(click.style(f"✗ Feedback generation failed: {e}", fg="red"), err=True)
+        if verbose:
+            import traceback
+
+            traceback.print_exc()
+        raise click.exceptions.Exit(1)
+    except Exception as e:
+        click.echo(click.style(f"✗ Local scoring failed: {e}", fg="red"), err=True)
+        if verbose:
+            import traceback
+
+            traceback.print_exc()
+        raise click.exceptions.Exit(1)
+    except Exception as e:
+        click.echo(click.style(f"✗ Marking prep failed: {e}", fg="red"), err=True)
         if verbose:
             import traceback
 

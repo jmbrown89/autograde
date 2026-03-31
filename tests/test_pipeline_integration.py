@@ -12,6 +12,9 @@ sys.path.insert(0, str(Path(__file__).parent.parent / "src"))
 
 from autograde.cli import cli
 from autograde.runners.diff import diff_submissions
+from autograde.runners.mark import generate_feedback_from_marking
+from autograde.runners.mark import prepare_marking_inputs
+from autograde.runners.mark import score_marking_inputs_locally
 from autograde.runners.normalise import normalise_submissions
 from autograde.runners.rename import rename_submissions
 from autograde.runners.report import build_report
@@ -760,3 +763,440 @@ def test_report_cli_command(tmp_path: Path) -> None:
     assert result.exit_code == 0, result.output
     assert "cohort_report.csv" in result.output
     assert (submissions_dir / "cohort_report.csv").exists()
+
+
+def test_prepare_marking_inputs_builds_structured_evidence(tmp_path: Path) -> None:
+    submissions_dir = tmp_path / "subs"
+    student = submissions_dir / "Alice_Smith_(11111111)"
+    student.mkdir(parents=True)
+
+    _write_validate_results(
+        student,
+        [
+            {"name": "build", "status": "pass"},
+            {"name": "test", "status": "fail"},
+        ],
+    )
+    (student / "code_diff.json").write_text(
+        json.dumps(
+            {
+                "changed_files": 2,
+                "added_files": 0,
+                "modified_files": 2,
+                "removed_files": 0,
+                "diffs": [{"path": "Leaderboard.Core/LeaderboardService.cs"}],
+            }
+        ),
+        encoding="utf-8",
+    )
+    (student / "submission_report.md").write_text(
+        "# Submission Pipeline Report\n\n## Overview\n",
+        encoding="utf-8",
+    )
+
+    briefing = tmp_path / "briefing.txt"
+    briefing.write_text(
+        (
+            "Module code & title\n"
+            "CMP1140 Algorithms and Data Structures\n"
+            "Assessment title\n"
+            "Assignment (Assessment Item 1)\n"
+            "LO2: Demonstrate the ability to select and apply algorithms to a problem\n"
+            "Required improvements:\n"
+            "1. Replace naive lookup.\n"
+            "2. Improve ranking strategy.\n"
+            "Constraints:\n"
+            "- Up to 50,000 players.\n"
+            "- Frequent updates.\n"
+            "Stretch tasks:\n"
+            "- Players near me.\n"
+        ),
+        encoding="utf-8",
+    )
+    rubric = tmp_path / "rubric.txt"
+    rubric.write_text(
+        (
+            "Algorithm selection for ranking (25%)\n"
+            "Justification and evaluation (10%)\n"
+            "Data structure selection for lookup & storage (25%)\n"
+            "Correctness under constraints (20%)\n"
+            "Sustainability-aware decision making (15%)\n"
+            "Evidence or reasoned argument (5%)\n"
+        ),
+        encoding="utf-8",
+    )
+
+    summary = prepare_marking_inputs(
+        submissions_dir=str(submissions_dir),
+        briefing_file=str(briefing),
+        rubric_file=str(rubric),
+    )
+
+    assert summary.total_students == 1
+    materials = json.loads(Path(summary.materials_file).read_text(encoding="utf-8"))
+    assert materials["assessment_title"] == "Assignment (Assessment Item 1)"
+    assert len(materials["rubric_criteria"]) == 6
+
+    llm_input = json.loads(
+        (student / "marking" / "llm_marking_input.json").read_text(encoding="utf-8")
+    )
+    assert llm_input["submission_evidence"]["student"] == "Alice_Smith_(11111111)"
+    assert llm_input["submission_evidence"]["code_diff_summary"]["changed_files"] == 2
+    assert llm_input["submission_evidence"]["validate_results"]["status"] == "fail"
+    assert (
+        llm_input["submission_evidence"]["code_diff_evidence"][0]["path"]
+        == "Leaderboard.Core/LeaderboardService.cs"
+    )
+
+    prompt = (student / "marking" / "llm_marking_prompt.json").read_text(
+        encoding="utf-8"
+    )
+    assert "required_output_schema" in prompt
+
+
+def test_mark_cli_command(tmp_path: Path) -> None:
+    submissions_dir = tmp_path / "subs"
+    student = submissions_dir / "Alice_Smith_(11111111)"
+    student.mkdir(parents=True)
+    (student / "submission_report.md").write_text("# Report\n", encoding="utf-8")
+
+    briefing = tmp_path / "briefing.txt"
+    rubric = tmp_path / "rubric.txt"
+    briefing.write_text("Assessment title\nAssignment\n", encoding="utf-8")
+    rubric.write_text("Algorithm selection for ranking (25%)\n", encoding="utf-8")
+
+    runner = CliRunner()
+    result = runner.invoke(
+        cli,
+        [
+            "mark",
+            "-i",
+            str(submissions_dir),
+            "--briefing",
+            str(briefing),
+            "--rubric",
+            str(rubric),
+        ],
+    )
+
+    assert result.exit_code == 0, result.output
+    assert "Marking inputs prepared" in result.output
+    assert (student / "marking" / "llm_marking_input.json").exists()
+
+
+def test_score_marking_inputs_locally_writes_structured_output(
+    tmp_path: Path, monkeypatch
+) -> None:
+    submissions_dir = tmp_path / "subs"
+    student = submissions_dir / "Alice_Smith_(11111111)"
+    student.mkdir(parents=True)
+    (student / "submission_report.md").write_text("# Report\n", encoding="utf-8")
+
+    briefing = tmp_path / "briefing.txt"
+    rubric = tmp_path / "rubric.txt"
+    briefing.write_text("Assessment title\nAssignment\n", encoding="utf-8")
+    rubric.write_text("Algorithm selection for ranking (25%)\n", encoding="utf-8")
+
+    prepare_marking_inputs(
+        submissions_dir=str(submissions_dir),
+        briefing_file=str(briefing),
+        rubric_file=str(rubric),
+    )
+
+    seen: dict[str, object] = {}
+
+    def fake_call_ollama_chat(**kwargs):
+        seen["model"] = kwargs["model"]
+        seen["schema"] = kwargs["schema"]
+        return (
+            json.dumps(
+                {
+                    "student": "Alice_Smith_(11111111)",
+                    "criteria": [
+                        {
+                            "id": "algorithm_selection_for_ranking",
+                            "label": "Algorithm selection for ranking",
+                            "max_marks": 25,
+                            "awarded_marks": 10,
+                            "band": "Pass",
+                            "judgement": "Test summary",
+                            "evidence": [
+                                {
+                                    "source": "submission_report.md",
+                                    "quote_or_fact": "Report exists",
+                                }
+                            ],
+                            "feedback_points": ["Test feedback"],
+                            "confidence": 0.8,
+                            "needs_human_review": False,
+                        }
+                    ],
+                    "totals": {"awarded_marks": 10, "max_marks": 25},
+                    "overall_feedback": {
+                        "summary": "Test summary",
+                        "strengths": [],
+                        "improvements": [],
+                    },
+                    "needs_human_review": False,
+                }
+            ),
+            json.dumps({"message": {"content": "ok"}}),
+            "",
+        )
+
+    monkeypatch.setattr("autograde.runners.mark._call_ollama_chat", fake_call_ollama_chat)
+
+    summary = score_marking_inputs_locally(
+        submissions_dir=str(submissions_dir),
+        model="llama3.1:8b",
+    )
+
+    assert summary.scored_students == 1
+    assert seen["model"] == "llama3.1:8b"
+    assert seen["schema"]["type"] == "object"
+    payload = json.loads(
+        (student / "marking" / "llm_marking.json").read_text(encoding="utf-8")
+    )
+    assert payload["student"] == "Alice_Smith_(11111111)"
+    assert payload["totals"]["awarded_marks"] == 10
+    assert (student / "marking" / "llm_marking_raw_output.txt").exists()
+    assert (student / "marking" / "llm_marking_raw_error.txt").exists()
+
+
+def test_score_local_cli_command(tmp_path: Path, monkeypatch) -> None:
+    submissions_dir = tmp_path / "subs"
+    student = submissions_dir / "Alice_Smith_(11111111)"
+    student.mkdir(parents=True)
+    (student / "submission_report.md").write_text("# Report\n", encoding="utf-8")
+
+    briefing = tmp_path / "briefing.txt"
+    rubric = tmp_path / "rubric.txt"
+    briefing.write_text("Assessment title\nAssignment\n", encoding="utf-8")
+    rubric.write_text("Algorithm selection for ranking (25%)\n", encoding="utf-8")
+
+    prepare_marking_inputs(
+        submissions_dir=str(submissions_dir),
+        briefing_file=str(briefing),
+        rubric_file=str(rubric),
+    )
+
+    def fake_call_ollama_chat(**kwargs):
+        return (
+            json.dumps(
+                {
+                    "student": "Alice_Smith_(11111111)",
+                    "criteria": [
+                        {
+                            "id": "algorithm_selection_for_ranking",
+                            "label": "Algorithm selection for ranking",
+                            "max_marks": 25,
+                            "awarded_marks": 10,
+                            "band": "Pass",
+                            "judgement": "Test summary",
+                            "evidence": [
+                                {
+                                    "source": "submission_report.md",
+                                    "quote_or_fact": "Report exists",
+                                }
+                            ],
+                            "feedback_points": ["Test feedback"],
+                            "confidence": 0.8,
+                            "needs_human_review": False,
+                        }
+                    ],
+                    "totals": {"awarded_marks": 10, "max_marks": 25},
+                    "overall_feedback": {
+                        "summary": "Test summary",
+                        "strengths": [],
+                        "improvements": [],
+                    },
+                    "needs_human_review": False,
+                }
+            ),
+            json.dumps({"message": {"content": "ok"}}),
+            "",
+        )
+
+    monkeypatch.setattr("autograde.runners.mark._call_ollama_chat", fake_call_ollama_chat)
+
+    runner = CliRunner()
+    result = runner.invoke(
+        cli,
+        [
+            "score-local",
+            "-i",
+            str(submissions_dir),
+            "--model",
+            "llama3.1:8b",
+        ],
+    )
+
+    assert result.exit_code == 0, result.output
+    assert "Local scoring complete" in result.output
+    assert (student / "marking" / "llm_marking.json").exists()
+
+
+def test_score_local_cli_config_keeps_model_name(tmp_path: Path, monkeypatch) -> None:
+    submissions_dir = tmp_path / "subs"
+    student = submissions_dir / "Alice_Smith_(11111111)"
+    student.mkdir(parents=True)
+    (student / "submission_report.md").write_text("# Report\n", encoding="utf-8")
+
+    briefing = tmp_path / "briefing.txt"
+    rubric = tmp_path / "rubric.txt"
+    briefing.write_text("Assessment title\nAssignment\n", encoding="utf-8")
+    rubric.write_text("Algorithm selection for ranking (25%)\n", encoding="utf-8")
+
+    prepare_marking_inputs(
+        submissions_dir=str(submissions_dir),
+        briefing_file=str(briefing),
+        rubric_file=str(rubric),
+    )
+
+    config = tmp_path / "config.toml"
+    config.write_text(
+        f"""
+[run]
+output = "{submissions_dir.name}"
+
+[mark]
+model = "llama3.1:8b"
+""".strip()
+        + "\n",
+        encoding="utf-8",
+    )
+
+    seen: dict[str, object] = {}
+
+    def fake_call_ollama_chat(**kwargs):
+        seen["model"] = kwargs["model"]
+        return (
+            json.dumps(
+                {
+                    "student": "Alice_Smith_(11111111)",
+                    "criteria": [
+                        {
+                            "id": "algorithm_selection_for_ranking",
+                            "label": "Algorithm selection for ranking",
+                            "max_marks": 25,
+                            "awarded_marks": 10,
+                            "band": "Pass",
+                            "judgement": "Test summary",
+                            "evidence": [
+                                {
+                                    "source": "submission_report.md",
+                                    "quote_or_fact": "Report exists",
+                                }
+                            ],
+                            "feedback_points": ["Test feedback"],
+                            "confidence": 0.8,
+                            "needs_human_review": False,
+                        }
+                    ],
+                    "totals": {"awarded_marks": 10, "max_marks": 25},
+                    "overall_feedback": {
+                        "summary": "Test summary",
+                        "strengths": [],
+                        "improvements": [],
+                    },
+                    "needs_human_review": False,
+                }
+            ),
+            json.dumps({"message": {"content": "ok"}}),
+            "",
+        )
+
+    monkeypatch.setattr("autograde.runners.mark._call_ollama_chat", fake_call_ollama_chat)
+
+    runner = CliRunner()
+    result = runner.invoke(
+        cli,
+        [
+            "score-local",
+            "-C",
+            str(config),
+        ],
+    )
+
+    assert result.exit_code == 0, result.output
+    assert seen["model"] == "llama3.1:8b"
+    assert (student / "marking" / "llm_marking.json").exists()
+
+
+def test_generate_feedback_from_marking_renders_consistent_feedback(tmp_path: Path) -> None:
+    submissions_dir = tmp_path / "subs"
+    student = submissions_dir / "Alice_Smith_(11111111)"
+    marking_dir = student / "marking"
+    marking_dir.mkdir(parents=True)
+
+    (marking_dir / "llm_marking.json").write_text(
+        json.dumps(
+            {
+                "student": "Alice_Smith_(11111111)",
+                "criteria": [
+                    {
+                        "id": "algorithm_selection",
+                        "label": "Algorithm selection for ranking",
+                        "max_marks": 25,
+                        "awarded_marks": 20,
+                        "band": "1",
+                        "judgement": "Good overall algorithm choice.",
+                        "feedback_points": [
+                            "Your ranking strategy is clearly improved over the starter version.",
+                            "You should justify update costs more explicitly.",
+                        ],
+                        "confidence": 0.88,
+                        "needs_human_review": False,
+                    }
+                ],
+                "totals": {"awarded_marks": 72, "max_marks": 100},
+                "overall_feedback": {
+                    "summary": "A strong submission with clear technical improvement.",
+                    "strengths": ["Good structural improvement."],
+                    "improvements": ["Explain trade-offs more clearly."],
+                },
+                "needs_human_review": False,
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    summary = generate_feedback_from_marking(str(submissions_dir))
+
+    assert summary.generated_students == 1
+    feedback = (marking_dir / "feedback.md").read_text(encoding="utf-8")
+    assert "# Feedback Report: Alice_Smith_(11111111)" in feedback
+    assert "- Mark: 72/100" in feedback
+    assert "## Strengths" in feedback
+    assert "## Criteria" in feedback
+    assert "Algorithm selection for ranking" in feedback
+
+
+def test_feedback_cli_command(tmp_path: Path) -> None:
+    submissions_dir = tmp_path / "subs"
+    student = submissions_dir / "Alice_Smith_(11111111)"
+    marking_dir = student / "marking"
+    marking_dir.mkdir(parents=True)
+    (marking_dir / "llm_marking.json").write_text(
+        json.dumps(
+            {
+                "student": "Alice_Smith_(11111111)",
+                "criteria": [],
+                "totals": {"awarded_marks": 72, "max_marks": 100},
+                "overall_feedback": {
+                    "summary": "Summary",
+                    "strengths": [],
+                    "improvements": [],
+                },
+                "needs_human_review": False,
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    runner = CliRunner()
+    result = runner.invoke(cli, ["feedback", "-i", str(submissions_dir)])
+
+    assert result.exit_code == 0, result.output
+    assert "Feedback generation complete" in result.output
+    assert (marking_dir / "feedback.md").exists()
