@@ -635,6 +635,27 @@ def _write_trx_results(student_dir: Path, failed: bool = False) -> None:
     )
 
 
+def _write_band_descriptors(path: Path, criteria=None) -> None:
+    """Write a minimal band descriptors CSV for testing."""
+    if criteria is None:
+        criteria = [
+            ("LO2.1", 0.25, "Algorithm selection for ranking"),
+        ]
+    with open(path, "w", encoding="utf-8", newline="") as fh:
+        writer = csv.writer(fh)
+        writer.writerow(["Weight", "Criterion", "Band", "Default mark", "Descriptor"])
+        for crit_id, weight, _label in criteria:
+            for band, mark, desc in [
+                ("Fail", 35, f"Poor performance in {crit_id}."),
+                ("Pass", 45, f"Adequate performance in {crit_id}."),
+                ("2:2", 55, f"Competent performance in {crit_id}."),
+                ("2:1", 65, f"Good performance in {crit_id}."),
+                ("1", 75, f"Excellent performance in {crit_id}."),
+                ("Exceptional", 85, f"Outstanding performance in {crit_id}."),
+            ]:
+                writer.writerow([weight, crit_id, band, mark, desc])
+
+
 def test_build_report_produces_csv_with_validate_columns(tmp_path: Path) -> None:
     submissions_dir = tmp_path / "subs"
     submissions_dir.mkdir()
@@ -813,23 +834,23 @@ def test_prepare_marking_inputs_builds_structured_evidence(tmp_path: Path) -> No
         ),
         encoding="utf-8",
     )
-    rubric = tmp_path / "rubric.txt"
-    rubric.write_text(
-        (
-            "Algorithm selection for ranking (25%)\n"
-            "Justification and evaluation (10%)\n"
-            "Data structure selection for lookup & storage (25%)\n"
-            "Correctness under constraints (20%)\n"
-            "Sustainability-aware decision making (15%)\n"
-            "Evidence or reasoned argument (5%)\n"
-        ),
-        encoding="utf-8",
+    descriptors = tmp_path / "band_descriptors.csv"
+    _write_band_descriptors(
+        descriptors,
+        criteria=[
+            ("LO2.1", 0.25, "Algorithm selection for ranking"),
+            ("LO2.2", 0.10, "Justification and evaluation"),
+            ("LO3.1", 0.25, "Data structure selection for lookup & storage"),
+            ("LO3.2", 0.20, "Correctness under constraints"),
+            ("LO4.1", 0.15, "Sustainability-aware decision making"),
+            ("LO4.2", 0.05, "Evidence or reasoned argument"),
+        ],
     )
 
     summary = prepare_marking_inputs(
         submissions_dir=str(submissions_dir),
         briefing_file=str(briefing),
-        rubric_file=str(rubric),
+        band_descriptors_file=str(descriptors),
     )
 
     assert summary.total_students == 1
@@ -861,9 +882,9 @@ def test_mark_cli_command(tmp_path: Path) -> None:
     (student / "submission_report.md").write_text("# Report\n", encoding="utf-8")
 
     briefing = tmp_path / "briefing.txt"
-    rubric = tmp_path / "rubric.txt"
+    descriptors = tmp_path / "band_descriptors.csv"
     briefing.write_text("Assessment title\nAssignment\n", encoding="utf-8")
-    rubric.write_text("Algorithm selection for ranking (25%)\n", encoding="utf-8")
+    _write_band_descriptors(descriptors)
 
     runner = CliRunner()
     result = runner.invoke(
@@ -874,8 +895,8 @@ def test_mark_cli_command(tmp_path: Path) -> None:
             str(submissions_dir),
             "--briefing",
             str(briefing),
-            "--rubric",
-            str(rubric),
+            "--band-descriptors",
+            str(descriptors),
         ],
     )
 
@@ -893,14 +914,14 @@ def test_score_marking_inputs_locally_writes_structured_output(
     (student / "submission_report.md").write_text("# Report\n", encoding="utf-8")
 
     briefing = tmp_path / "briefing.txt"
-    rubric = tmp_path / "rubric.txt"
+    descriptors = tmp_path / "band_descriptors.csv"
     briefing.write_text("Assessment title\nAssignment\n", encoding="utf-8")
-    rubric.write_text("Algorithm selection for ranking (25%)\n", encoding="utf-8")
+    _write_band_descriptors(descriptors)
 
     prepare_marking_inputs(
         submissions_dir=str(submissions_dir),
         briefing_file=str(briefing),
-        rubric_file=str(rubric),
+        band_descriptors_file=str(descriptors),
     )
 
     seen: dict[str, object] = {}
@@ -914,10 +935,11 @@ def test_score_marking_inputs_locally_writes_structured_output(
                     "student": "Alice_Smith_(11111111)",
                     "criteria": [
                         {
-                            "id": "algorithm_selection_for_ranking",
-                            "label": "Algorithm selection for ranking",
-                            "max_marks": 25,
-                            "awarded_marks": 10,
+                            "id": "lo2_1",
+                            "label": "LO2.1",
+                            "max_marks": 100,
+                            "weight_percent": 25,
+                            "awarded_marks": 45,
                             "band": "Pass",
                             "judgement": "Test summary",
                             "evidence": [
@@ -931,7 +953,7 @@ def test_score_marking_inputs_locally_writes_structured_output(
                             "needs_human_review": False,
                         }
                     ],
-                    "totals": {"awarded_marks": 10, "max_marks": 25},
+                    "totals": {"awarded_marks": 45, "max_marks": 100},
                     "overall_feedback": {
                         "summary": "Test summary",
                         "strengths": [],
@@ -958,7 +980,7 @@ def test_score_marking_inputs_locally_writes_structured_output(
         (student / "marking" / "llm_marking.json").read_text(encoding="utf-8")
     )
     assert payload["student"] == "Alice_Smith_(11111111)"
-    assert payload["totals"]["awarded_marks"] == 10
+    assert payload["totals"]["awarded_marks"] == 45
     assert (student / "marking" / "llm_marking_raw_output.txt").exists()
     assert (student / "marking" / "llm_marking_raw_error.txt").exists()
 
@@ -970,14 +992,14 @@ def test_score_local_cli_command(tmp_path: Path, monkeypatch) -> None:
     (student / "submission_report.md").write_text("# Report\n", encoding="utf-8")
 
     briefing = tmp_path / "briefing.txt"
-    rubric = tmp_path / "rubric.txt"
+    descriptors = tmp_path / "band_descriptors.csv"
     briefing.write_text("Assessment title\nAssignment\n", encoding="utf-8")
-    rubric.write_text("Algorithm selection for ranking (25%)\n", encoding="utf-8")
+    _write_band_descriptors(descriptors)
 
     prepare_marking_inputs(
         submissions_dir=str(submissions_dir),
         briefing_file=str(briefing),
-        rubric_file=str(rubric),
+        band_descriptors_file=str(descriptors),
     )
 
     def fake_call_ollama_chat(**kwargs):
@@ -987,10 +1009,11 @@ def test_score_local_cli_command(tmp_path: Path, monkeypatch) -> None:
                     "student": "Alice_Smith_(11111111)",
                     "criteria": [
                         {
-                            "id": "algorithm_selection_for_ranking",
-                            "label": "Algorithm selection for ranking",
-                            "max_marks": 25,
-                            "awarded_marks": 10,
+                            "id": "lo2_1",
+                            "label": "LO2.1",
+                            "max_marks": 100,
+                            "weight_percent": 25,
+                            "awarded_marks": 45,
                             "band": "Pass",
                             "judgement": "Test summary",
                             "evidence": [
@@ -1004,7 +1027,7 @@ def test_score_local_cli_command(tmp_path: Path, monkeypatch) -> None:
                             "needs_human_review": False,
                         }
                     ],
-                    "totals": {"awarded_marks": 10, "max_marks": 25},
+                    "totals": {"awarded_marks": 45, "max_marks": 100},
                     "overall_feedback": {
                         "summary": "Test summary",
                         "strengths": [],
@@ -1043,14 +1066,14 @@ def test_score_local_cli_config_keeps_model_name(tmp_path: Path, monkeypatch) ->
     (student / "submission_report.md").write_text("# Report\n", encoding="utf-8")
 
     briefing = tmp_path / "briefing.txt"
-    rubric = tmp_path / "rubric.txt"
+    descriptors = tmp_path / "band_descriptors.csv"
     briefing.write_text("Assessment title\nAssignment\n", encoding="utf-8")
-    rubric.write_text("Algorithm selection for ranking (25%)\n", encoding="utf-8")
+    _write_band_descriptors(descriptors)
 
     prepare_marking_inputs(
         submissions_dir=str(submissions_dir),
         briefing_file=str(briefing),
-        rubric_file=str(rubric),
+        band_descriptors_file=str(descriptors),
     )
 
     config = tmp_path / "config.toml"
@@ -1076,10 +1099,11 @@ model = "llama3.1:8b"
                     "student": "Alice_Smith_(11111111)",
                     "criteria": [
                         {
-                            "id": "algorithm_selection_for_ranking",
-                            "label": "Algorithm selection for ranking",
-                            "max_marks": 25,
-                            "awarded_marks": 10,
+                            "id": "lo2_1",
+                            "label": "LO2.1",
+                            "max_marks": 100,
+                            "weight_percent": 25,
+                            "awarded_marks": 45,
                             "band": "Pass",
                             "judgement": "Test summary",
                             "evidence": [
@@ -1093,7 +1117,7 @@ model = "llama3.1:8b"
                             "needs_human_review": False,
                         }
                     ],
-                    "totals": {"awarded_marks": 10, "max_marks": 25},
+                    "totals": {"awarded_marks": 45, "max_marks": 100},
                     "overall_feedback": {
                         "summary": "Test summary",
                         "strengths": [],

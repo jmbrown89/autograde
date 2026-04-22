@@ -64,7 +64,7 @@ def _load_config(config_path: Path) -> dict:
         ("validate", ["config"]),
         ("diff", ["starter"]),
         ("report", ["output"]),
-        ("mark", ["briefing", "rubric", "output"]),
+        ("mark", ["briefing", "band_descriptors", "output"]),
     ]:
         if section in cfg:
             for key in keys:
@@ -987,7 +987,7 @@ def report(submissions_dir, output, verbose):
     "mark_config",
     type=click.Path(exists=True, dir_okay=False, path_type=Path),
     default=None,
-    help="Optional config file; reads [mark] briefing/rubric/output and [run] output",
+    help="Optional config file; reads [mark] briefing/band_descriptors/output and [run] output",
 )
 @click.option(
     "--briefing",
@@ -996,10 +996,11 @@ def report(submissions_dir, output, verbose):
     help="Assessment briefing document (.pdf/.txt/.md)",
 )
 @click.option(
-    "--rubric",
+    "--band-descriptors",
+    "band_descriptors",
     type=click.Path(exists=True, dir_okay=False, path_type=Path),
     default=None,
-    help="Marking rubric / CRG document (.pdf/.txt/.md)",
+    help="Band descriptors CSV file (Weight, Criterion, Band, Default mark, Descriptor)",
 )
 @click.option(
     "-o",
@@ -1021,13 +1022,14 @@ def report(submissions_dir, output, verbose):
     is_flag=True,
     help="Enable verbose logging",
 )
-def mark(submissions_dir, mark_config, briefing, rubric, output, limit, verbose):
+def mark(submissions_dir, mark_config, briefing, band_descriptors, output, limit, verbose):
     """
     Prepare structured marking inputs for a separate LLM-assisted marking workflow.
 
     This command is intentionally separate from `autograde run`.
     It does not execute any model calls. Instead it:
-    - extracts/normalises briefing and rubric materials
+    - extracts/normalises briefing materials
+    - loads band descriptors from the supplied CSV
     - builds one structured evidence pack per student
     - writes prompt-ready JSON files for downstream LLM scoring
     """
@@ -1036,7 +1038,7 @@ def mark(submissions_dir, mark_config, briefing, rubric, output, limit, verbose)
     cfg = _load_config(mark_config) if mark_config else {}
     submissions_dir = submissions_dir or _cfg_value(cfg, "run", "output")
     briefing = briefing or _cfg_value(cfg, "mark", "briefing")
-    rubric = rubric or _cfg_value(cfg, "mark", "rubric")
+    band_descriptors = band_descriptors or _cfg_value(cfg, "mark", "band_descriptors")
     output = output or _cfg_value(cfg, "mark", "output")
     limit = limit if limit is not None else _cfg_value(cfg, "mark", "limit")
     if limit is not None:
@@ -1050,16 +1052,16 @@ def mark(submissions_dir, mark_config, briefing, rubric, output, limit, verbose)
         raise click.UsageError(
             "Missing briefing file. Provide --briefing or set mark.briefing in --config."
         )
-    if rubric is None:
+    if band_descriptors is None:
         raise click.UsageError(
-            "Missing rubric file. Provide --rubric or set mark.rubric in --config."
+            "Missing band descriptors file. Provide --band-descriptors or set mark.band_descriptors in --config."
         )
 
     try:
         summary = prepare_marking_inputs(
             submissions_dir=str(submissions_dir),
             briefing_file=str(briefing),
-            rubric_file=str(rubric),
+            band_descriptors_file=str(band_descriptors),
             output_dir=str(output) if output else None,
             limit=limit,
         )
@@ -1240,20 +1242,6 @@ def feedback(submissions_dir, mark_config, force, limit, verbose):
         raise click.exceptions.Exit(1)
     except Exception as e:
         click.echo(click.style(f"✗ Feedback generation failed: {e}", fg="red"), err=True)
-        if verbose:
-            import traceback
-
-            traceback.print_exc()
-        raise click.exceptions.Exit(1)
-    except Exception as e:
-        click.echo(click.style(f"✗ Local scoring failed: {e}", fg="red"), err=True)
-        if verbose:
-            import traceback
-
-            traceback.print_exc()
-        raise click.exceptions.Exit(1)
-    except Exception as e:
-        click.echo(click.style(f"✗ Marking prep failed: {e}", fg="red"), err=True)
         if verbose:
             import traceback
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import csv
 import json
 import re
 import subprocess
@@ -18,10 +19,18 @@ _MAX_DIFF_SNIPPET_CHARS = 4000
 
 
 @dataclass
+class BandDescriptor:
+    band: str
+    default_mark: int
+    descriptor: str
+
+
+@dataclass
 class RubricCriterion:
     id: str
     label: str
     weight_percent: int
+    band_descriptors: List[BandDescriptor]
 
 
 @dataclass
@@ -34,7 +43,6 @@ class MarkingMaterials:
     stretch_objectives: List[str]
     rubric_criteria: List[RubricCriterion]
     briefing_file: str
-    rubric_file: str
 
 
 @dataclass
@@ -179,15 +187,60 @@ def _extract_rubric_criteria(text: str) -> List[RubricCriterion]:
                 id=_slugify(label),
                 label=label,
                 weight_percent=int(weight),
+                band_descriptors=[],
             )
         )
     return criteria
 
 
-def _build_materials(briefing_file: Path, rubric_file: Path) -> MarkingMaterials:
+def _load_band_descriptors(path: Path) -> List[RubricCriterion]:
+    """Load criteria and band descriptors from a CSV file.
+
+    Expected columns: Weight, Criterion, Band, Default mark, Descriptor
+    """
+    criteria_map: Dict[str, RubricCriterion] = {}
+    criterion_order: List[str] = []
+
+    with open(path, encoding="utf-8") as fh:
+        reader = csv.DictReader(fh)
+        for row in reader:
+            crit_id = row["Criterion"].strip()
+            weight = float(row["Weight"].strip())
+            band = row["Band"].strip()
+            default_mark = int(row["Default mark"].strip())
+            descriptor = row["Descriptor"].strip().strip('"')
+
+            if crit_id not in criteria_map:
+                criteria_map[crit_id] = RubricCriterion(
+                    id=_slugify(crit_id),
+                    label=crit_id,
+                    weight_percent=round(weight * 100),
+                    band_descriptors=[],
+                )
+                criterion_order.append(crit_id)
+
+            criteria_map[crit_id].band_descriptors.append(
+                BandDescriptor(
+                    band=band,
+                    default_mark=default_mark,
+                    descriptor=descriptor,
+                )
+            )
+
+    return [criteria_map[cid] for cid in criterion_order]
+
+
+def _build_materials(
+    briefing_file: Path,
+    band_descriptors_file: Optional[Path] = None,
+) -> MarkingMaterials:
     briefing_text = _read_document(briefing_file)
-    rubric_text = _read_document(rubric_file)
     briefing_lines = _clean_lines(briefing_text)
+
+    if band_descriptors_file is not None:
+        rubric_criteria = _load_band_descriptors(band_descriptors_file)
+    else:
+        rubric_criteria = _extract_rubric_criteria(briefing_text)
 
     return MarkingMaterials(
         assessment_title=_extract_assessment_title(briefing_lines),
@@ -200,9 +253,8 @@ def _build_materials(briefing_file: Path, rubric_file: Path) -> MarkingMaterials
         stretch_objectives=_extract_bullets_after_heading(
             briefing_text, "Stretch tasks"
         ),
-        rubric_criteria=_extract_rubric_criteria(rubric_text),
+        rubric_criteria=rubric_criteria,
         briefing_file=str(briefing_file),
-        rubric_file=str(rubric_file),
     )
 
 
@@ -254,9 +306,16 @@ def _build_student_evidence(student_dir: Path) -> dict:
     diff_data = _load_json(student_dir / "code_diff.json")
     report_path = student_dir / "submission_report.md"
 
+    report_content = None
+    if report_path.exists():
+        try:
+            report_content = report_path.read_text(encoding="utf-8")
+        except Exception:
+            report_content = None
+
     evidence = {
         "student": student_dir.name,
-        "submission_report": str(report_path) if report_path.exists() else None,
+        "submission_report": report_content,
         "validate_results": validate_data,
         "code_diff_summary": {
             "changed_files": diff_data.get("changed_files", 0) if diff_data else 0,
@@ -322,7 +381,8 @@ def _build_required_output_template(materials: MarkingMaterials, student: str) -
             {
                 "id": criterion.id,
                 "label": criterion.label,
-                "max_marks": criterion.weight_percent,
+                "weight_percent": criterion.weight_percent,
+                "max_marks": 100,
                 "awarded_marks": 0,
                 "band": "",
                 "judgement": "",
@@ -343,7 +403,7 @@ def _build_required_output_template(materials: MarkingMaterials, student: str) -
         "criteria": criteria,
         "totals": {
             "awarded_marks": 0,
-            "max_marks": sum(c.weight_percent for c in materials.rubric_criteria),
+            "max_marks": 100,
         },
         "overall_feedback": {
             "summary": "",
@@ -409,9 +469,64 @@ def _validate_marking_output(payload: dict) -> None:
 
 
 def _build_marking_output_schema(materials: MarkingMaterials, student: str) -> dict:
-    criterion_ids = [criterion.id for criterion in materials.rubric_criteria]
-    criterion_labels = [criterion.label for criterion in materials.rubric_criteria]
-    total_marks = sum(criterion.weight_percent for criterion in materials.rubric_criteria)
+    criterion_item_schema = {
+        "type": "object",
+        "properties": {
+            "id": {"type": "string"},
+            "label": {"type": "string"},
+            "weight_percent": {"type": "integer"},
+            "max_marks": {"type": "integer", "const": 100},
+            "awarded_marks": {"type": "integer"},
+            "band": {"type": "string"},
+            "judgement": {"type": "string"},
+            "evidence": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "source": {"type": "string"},
+                        "quote_or_fact": {"type": "string"},
+                    },
+                    "required": ["source", "quote_or_fact"],
+                    "additionalProperties": False,
+                },
+            },
+            "feedback_points": {
+                "type": "array",
+                "items": {"type": "string"},
+            },
+            "confidence": {"type": "number"},
+            "needs_human_review": {"type": "boolean"},
+        },
+        "required": [
+            "id",
+            "label",
+            "weight_percent",
+            "max_marks",
+            "awarded_marks",
+            "band",
+            "judgement",
+            "evidence",
+            "feedback_points",
+            "confidence",
+            "needs_human_review",
+        ],
+        "additionalProperties": False,
+    }
+
+    # Build per-position schemas so each criterion slot is locked to its
+    # specific id, label, and weight via const constraints.
+    prefix_items = []
+    for criterion in materials.rubric_criteria:
+        item = json.loads(json.dumps(criterion_item_schema))
+        item["properties"]["id"] = {"type": "string", "const": criterion.id}
+        item["properties"]["label"] = {"type": "string", "const": criterion.label}
+        item["properties"]["weight_percent"] = {
+            "type": "integer",
+            "const": criterion.weight_percent,
+        }
+        prefix_items.append(item)
+
     return {
         "type": "object",
         "properties": {
@@ -420,54 +535,13 @@ def _build_marking_output_schema(materials: MarkingMaterials, student: str) -> d
                 "type": "array",
                 "minItems": len(materials.rubric_criteria),
                 "maxItems": len(materials.rubric_criteria),
-                "items": {
-                    "type": "object",
-                    "properties": {
-                        "id": {"type": "string", "enum": criterion_ids},
-                        "label": {"type": "string", "enum": criterion_labels},
-                        "max_marks": {"type": "integer"},
-                        "awarded_marks": {"type": "integer"},
-                        "band": {"type": "string"},
-                        "judgement": {"type": "string"},
-                        "evidence": {
-                            "type": "array",
-                            "items": {
-                                "type": "object",
-                                "properties": {
-                                    "source": {"type": "string"},
-                                    "quote_or_fact": {"type": "string"},
-                                },
-                                "required": ["source", "quote_or_fact"],
-                                "additionalProperties": False,
-                            },
-                        },
-                        "feedback_points": {
-                            "type": "array",
-                            "items": {"type": "string"},
-                        },
-                        "confidence": {"type": "number"},
-                        "needs_human_review": {"type": "boolean"},
-                    },
-                    "required": [
-                        "id",
-                        "label",
-                        "max_marks",
-                        "awarded_marks",
-                        "band",
-                        "judgement",
-                        "evidence",
-                        "feedback_points",
-                        "confidence",
-                        "needs_human_review",
-                    ],
-                    "additionalProperties": False,
-                },
+                "prefixItems": prefix_items,
             },
             "totals": {
                 "type": "object",
                 "properties": {
                     "awarded_marks": {"type": "integer"},
-                    "max_marks": {"type": "integer", "const": total_marks},
+                    "max_marks": {"type": "integer", "const": 100},
                 },
                 "required": ["awarded_marks", "max_marks"],
                 "additionalProperties": False,
@@ -519,14 +593,47 @@ def _build_scoring_prompt(prompt_payload: dict) -> str:
                     id=str(item.get("id", "")),
                     label=str(item.get("label", "")),
                     weight_percent=int(item.get("weight_percent", 0) or 0),
+                    band_descriptors=[
+                        BandDescriptor(
+                            band=str(bd.get("band", "")),
+                            default_mark=int(bd.get("default_mark", 0) or 0),
+                            descriptor=str(bd.get("descriptor", "")),
+                        )
+                        for bd in item.get("band_descriptors", [])
+                    ],
                 )
                 for item in criteria
             ],
             briefing_file=str(assessment.get("briefing_file", "")),
-            rubric_file=str(assessment.get("rubric_file", "")),
         ),
         student=student,
     )
+
+    # Build band descriptor reference for the prompt
+    band_ref_lines: List[str] = []
+    for item in criteria:
+        descriptors = item.get("band_descriptors", [])
+        if descriptors:
+            band_ref_lines.append(f"\n{item.get('label', item.get('id', ''))} (weight: {item.get('weight_percent', 0)}%):")
+            for bd in descriptors:
+                band_ref_lines.append(
+                    f"  - {bd.get('band', '')}: default {bd.get('default_mark', '')} — {bd.get('descriptor', '')}"
+                )
+    band_ref = "\n".join(band_ref_lines) if band_ref_lines else ""
+
+    band_instructions = ""
+    if band_ref:
+        band_instructions = (
+            "BAND DESCRIPTORS:\n"
+            "Use the following band descriptors to calibrate your scoring. "
+            "Pick the band whose descriptor best matches the evidence, "
+            "then award the default mark for that band. "
+            "Only deviate from the default mark if the evidence clearly places the work "
+            "between two adjacent bands — in that case award a mark between the two defaults. "
+            "Do NOT award marks above the Exceptional default (85) unless the work is flawless.\n"
+            f"{band_ref}\n\n"
+        )
+
     return (
         "You are marking a university programming assignment locally.\n"
         "Return one JSON object only. Do not wrap the JSON in markdown fences.\n"
@@ -534,6 +641,13 @@ def _build_scoring_prompt(prompt_payload: dict) -> str:
         "Do not invent a new schema. Use exactly the top-level fields and criterion ids shown below.\n"
         "Every criterion must include evidence grounded in the supplied artifacts.\n"
         "If evidence is weak, still return the same JSON structure and set needs_human_review accordingly.\n\n"
+        "SCORING INSTRUCTIONS:\n"
+        "- Score each criterion out of 100 (awarded_marks must be 0-100).\n"
+        "- Each criterion has a weight_percent indicating its share of the overall mark.\n"
+        "- totals.awarded_marks is the weighted average: sum(awarded_marks * weight_percent) / sum(weight_percent), rounded to the nearest integer.\n"
+        "- totals.max_marks is always 100.\n"
+        "- The 'band' field must be set to the name of the matching band from the descriptors below.\n\n"
+        f"{band_instructions}"
         "Required top-level keys:\n"
         '- "student"\n'
         '- "criteria"\n'
@@ -589,8 +703,21 @@ def _call_ollama_chat(
     return content, raw_response, ""
 
 
+def _recompute_weighted_total(payload: dict) -> None:
+    """Recompute totals.awarded_marks as the weighted average of per-criterion scores."""
+    criteria = payload.get("criteria", [])
+    total_weight = sum(int(c.get("weight_percent", 0) or 0) for c in criteria)
+    if total_weight > 0:
+        weighted_sum = sum(
+            int(c.get("awarded_marks", 0) or 0) * int(c.get("weight_percent", 0) or 0)
+            for c in criteria
+        )
+        payload.setdefault("totals", {})["awarded_marks"] = round(weighted_sum / total_weight)
+    payload.setdefault("totals", {})["max_marks"] = 100
+
+
 def _criterion_sort_key(criterion: dict) -> tuple[int, str]:
-    return (-(int(criterion.get("max_marks", 0) or 0)), str(criterion.get("id", "")))
+    return (-(int(criterion.get("weight_percent", 0) or 0)), str(criterion.get("id", "")))
 
 
 def _render_feedback_markdown(student: str, payload: dict) -> str:
@@ -636,8 +763,10 @@ def _render_feedback_markdown(student: str, payload: dict) -> str:
             lines.append(
                 f"### {criterion.get('label', criterion.get('id', 'criterion'))}"
             )
+            weight = criterion.get('weight_percent', '')
+            weight_str = f" (weight: {weight}%)" if weight else ""
             lines.append(
-                f"- Mark: {criterion.get('awarded_marks', '-')}/{criterion.get('max_marks', '-')}"
+                f"- Mark: {criterion.get('awarded_marks', '-')}/100{weight_str}"
             )
             lines.append(f"- Band: {criterion.get('band', '-')}")
             if criterion.get("confidence") is not None:
@@ -662,7 +791,7 @@ def _render_feedback_markdown(student: str, payload: dict) -> str:
 def prepare_marking_inputs(
     submissions_dir: str,
     briefing_file: str,
-    rubric_file: str,
+    band_descriptors_file: str,
     output_dir: Optional[str] = None,
     limit: Optional[int] = None,
 ) -> MarkingPreparationSummary:
@@ -671,16 +800,16 @@ def prepare_marking_inputs(
         raise FileNotFoundError(f"Submissions directory not found: {submissions_path}")
 
     briefing_path = Path(briefing_file)
-    rubric_path = Path(rubric_file)
+    descriptors_path = Path(band_descriptors_file)
     if not briefing_path.exists():
         raise FileNotFoundError(f"Briefing file not found: {briefing_path}")
-    if not rubric_path.exists():
-        raise FileNotFoundError(f"Rubric file not found: {rubric_path}")
+    if not descriptors_path.exists():
+        raise FileNotFoundError(f"Band descriptors file not found: {descriptors_path}")
 
     mark_output_dir = Path(output_dir) if output_dir else submissions_path / ".autograde" / "marking"
     mark_output_dir.mkdir(parents=True, exist_ok=True)
 
-    materials = _build_materials(briefing_path, rubric_path)
+    materials = _build_materials(briefing_path, descriptors_path)
     materials_file = mark_output_dir / "marking_materials.json"
     materials_file.write_text(json.dumps(asdict(materials), indent=2), encoding="utf-8")
 
@@ -709,7 +838,9 @@ def prepare_marking_inputs(
         evidence_files = [
             file
             for file in [
-                evidence.get("submission_report"),
+                str(student_dir / "submission_report.md")
+                if (student_dir / "submission_report.md").exists()
+                else None,
                 str(student_dir / "validate_results.json")
                 if (student_dir / "validate_results.json").exists()
                 else None,
@@ -817,11 +948,18 @@ def score_marking_inputs_locally(
                         id=str(item.get("id", "")),
                         label=str(item.get("label", "")),
                         weight_percent=int(item.get("weight_percent", 0) or 0),
+                        band_descriptors=[
+                            BandDescriptor(
+                                band=str(bd.get("band", "")),
+                                default_mark=int(bd.get("default_mark", 0) or 0),
+                                descriptor=str(bd.get("descriptor", "")),
+                            )
+                            for bd in item.get("band_descriptors", [])
+                        ],
                     )
                     for item in assessment.get("rubric_criteria", [])
                 ],
                 briefing_file=str(assessment.get("briefing_file", "")),
-                rubric_file=str(assessment.get("rubric_file", "")),
             )
             schema = _build_marking_output_schema(
                 materials,
@@ -840,6 +978,7 @@ def score_marking_inputs_locally(
             )
             payload = _extract_json_object(response_text)
             _validate_marking_output(payload)
+            _recompute_weighted_total(payload)
             output_file.write_text(json.dumps(payload, indent=2), encoding="utf-8")
             results.append(
                 LocalScoringResult(

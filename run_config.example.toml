@@ -55,8 +55,8 @@ enabled = true
 # These settings are used by `autograde mark` and `autograde score-local`,
 # not by `autograde run`.
 briefing = "data/assignment_brief.pdf"
-rubric = "data/criterion_reference_grid.pdf"
-model = "llama3.1:8b"
+band_descriptors = "data/band_descriptors.csv"
+model = "qwen2.5-coder:7b-instruct"
 
 [[steps]]
 name = "build"
