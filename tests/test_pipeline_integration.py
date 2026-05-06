@@ -10,6 +10,7 @@ from click.testing import CliRunner
 
 sys.path.insert(0, str(Path(__file__).parent.parent / "src"))
 
+import autograde.runners.diff as diff_runner
 from autograde.cli import cli
 from autograde.runners.cleanup import cleanup_submissions
 from autograde.runners.diff import diff_submissions
@@ -509,8 +510,14 @@ def test_student_report_includes_validation_and_trx_sections(tmp_path: Path) -> 
     assert "Expected 1 but got 2" in content
 
 
-def test_diff_submissions_can_generate_pdf_reports(tmp_path: Path) -> None:
+def test_diff_submissions_can_generate_pdf_reports(tmp_path: Path, monkeypatch) -> None:
     dataset = _build_fake_blackboard_dataset(tmp_path)
+
+    def fake_md_to_pdf(md_path: Path, pdf_path: Path) -> None:
+        assert md_path.is_file()
+        pdf_path.write_text("pdf", encoding="utf-8")
+
+    monkeypatch.setattr(diff_runner, "_md_to_pdf", fake_md_to_pdf)
 
     rename_submissions(
         submission_zip=str(dataset["bulk_zip"]),
