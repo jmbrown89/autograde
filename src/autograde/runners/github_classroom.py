@@ -1,0 +1,380 @@
+"""Build Blackboard upload CSVs from GitHub Classroom grade exports."""
+
+from __future__ import annotations
+
+import csv
+import json
+import logging
+from dataclasses import asdict, dataclass, field
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
+from pathlib import Path
+from typing import Dict, List, Optional, Sequence, Set, Tuple
+
+logger = logging.getLogger(__name__)
+
+_GITHUB_REQUIRED_COLUMNS: Set[str] = {
+    "assignment_name",
+    "github_username",
+    "roster_identifier",
+    "points_awarded",
+    "points_available",
+}
+
+_BLACKBOARD_STANDARD_COLUMNS: Set[str] = {
+    "Last Name",
+    "First Name",
+    "Username",
+    "Student ID",
+    "Last Access",
+    "Availability",
+}
+
+
+@dataclass
+class AssignmentGradeSummary:
+    file: str
+    assignment_name: str
+    rows: int
+    rostered_students: int
+    passed_students: int
+    failed_students: int
+    rows_without_roster_identifier: int
+    duplicate_student_rows: int
+    unmatched_student_ids: List[str] = field(default_factory=list)
+
+
+@dataclass
+class StudentGradeResult:
+    student_id: str
+    username: str
+    first_name: str
+    last_name: str
+    passed_tasks: int
+    total_tasks: int
+    score: str
+
+
+@dataclass
+class GithubClassroomSummary:
+    input_dir: str
+    template_file: str
+    output_file: str
+    summary_file: str
+    grade_column: str
+    student_id_column: str
+    assignment_files: List[str]
+    total_assignments: int
+    total_students: int
+    matched_students: int
+    rows_without_roster_identifier: int
+    unmatched_grade_student_ids: List[str]
+    assignments: List[AssignmentGradeSummary]
+    results: List[StudentGradeResult]
+
+
+@dataclass
+class _AssignmentGrades:
+    path: Path
+    assignment_name: str
+    rows: int
+    student_passes: Dict[str, bool]
+    rows_without_roster_identifier: int
+    duplicate_student_rows: int
+
+
+def _normalise_student_id(value: object) -> str:
+    text = str(value or "").strip()
+    if "@" in text:
+        text = text.split("@", 1)[0]
+    return text.strip()
+
+
+def _parse_decimal(value: object) -> Optional[Decimal]:
+    text = str(value or "").strip()
+    if not text:
+        return None
+    try:
+        return Decimal(text)
+    except InvalidOperation:
+        return None
+
+
+def _row_is_pass(row: Dict[str, str]) -> bool:
+    awarded = _parse_decimal(row.get("points_awarded"))
+    available = _parse_decimal(row.get("points_available"))
+    if awarded is None or available is None or available <= 0:
+        return False
+    return awarded >= available
+
+
+def _format_score(passed_tasks: int, total_tasks: int) -> str:
+    if total_tasks <= 0:
+        raise ValueError("At least one GitHub Classroom grade CSV is required")
+
+    score = (Decimal(passed_tasks) * Decimal(100)) / Decimal(total_tasks)
+    rounded = score.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    return format(rounded, "f").rstrip("0").rstrip(".") or "0"
+
+
+def _load_csv(path: Path) -> Tuple[List[str], List[Dict[str, str]]]:
+    with open(path, encoding="utf-8-sig", newline="") as fh:
+        reader = csv.DictReader(fh)
+        fieldnames = list(reader.fieldnames or [])
+        rows = list(reader)
+    if not fieldnames:
+        raise ValueError(f"CSV has no header row: {path}")
+    return fieldnames, rows
+
+
+def _load_assignment(path: Path) -> _AssignmentGrades:
+    fieldnames, rows = _load_csv(path)
+    missing = sorted(_GITHUB_REQUIRED_COLUMNS.difference(fieldnames))
+    if missing:
+        raise ValueError(
+            f"{path} is missing GitHub Classroom columns: {', '.join(missing)}"
+        )
+
+    student_passes: Dict[str, bool] = {}
+    missing_roster = 0
+    duplicate_rows = 0
+    assignment_name = path.stem
+
+    for row in rows:
+        if row.get("assignment_name"):
+            assignment_name = str(row["assignment_name"])
+
+        student_id = _normalise_student_id(row.get("roster_identifier"))
+        if not student_id:
+            missing_roster += 1
+            continue
+
+        passed = _row_is_pass(row)
+        if student_id in student_passes:
+            duplicate_rows += 1
+            student_passes[student_id] = student_passes[student_id] or passed
+        else:
+            student_passes[student_id] = passed
+
+    return _AssignmentGrades(
+        path=path,
+        assignment_name=assignment_name,
+        rows=len(rows),
+        student_passes=student_passes,
+        rows_without_roster_identifier=missing_roster,
+        duplicate_student_rows=duplicate_rows,
+    )
+
+
+def _detect_student_id_column(
+    fieldnames: Sequence[str], requested: Optional[str]
+) -> str:
+    if requested:
+        if requested not in fieldnames:
+            raise ValueError(f"Student ID column not found in template: {requested}")
+        return requested
+
+    for candidate in ("Student ID", "Username"):
+        if candidate in fieldnames:
+            return candidate
+
+    raise ValueError(
+        "Unable to find a student ID column in the Blackboard template. "
+        "Use --student-id-column."
+    )
+
+
+def _detect_grade_column(fieldnames: Sequence[str], requested: Optional[str]) -> str:
+    if requested:
+        if requested in fieldnames:
+            return requested
+
+        requested_lower = requested.lower()
+        matches = [name for name in fieldnames if name.lower() == requested_lower]
+        if len(matches) == 1:
+            return matches[0]
+
+        raise ValueError(f"Grade column not found in template: {requested}")
+
+    candidates = [
+        name for name in fieldnames if name not in _BLACKBOARD_STANDARD_COLUMNS
+    ]
+    score_candidates = [
+        name
+        for name in candidates
+        if "[total pts:" in name.lower() and "score" in name.lower()
+    ]
+
+    if len(score_candidates) == 1:
+        return score_candidates[0]
+    if len(candidates) == 1:
+        return candidates[0]
+    if not candidates:
+        raise ValueError(
+            "Unable to find a grade column in the Blackboard template. "
+            "Use --grade-column."
+        )
+
+    raise ValueError(
+        "Multiple possible grade columns found in the Blackboard template. "
+        "Use --grade-column with one of: " + ", ".join(candidates)
+    )
+
+
+def _discover_grade_files(
+    input_dir: Path, pattern: str, template_file: Path
+) -> List[Path]:
+    files = [
+        path
+        for path in sorted(input_dir.glob(pattern))
+        if path.is_file() and path.resolve() != template_file.resolve()
+    ]
+    if not files:
+        raise FileNotFoundError(
+            f"No GitHub Classroom grade CSVs found in {input_dir} matching {pattern!r}"
+        )
+    return files
+
+
+def build_github_classroom_gradebook(
+    input_dir: str,
+    template_file: str,
+    output_file: Optional[str] = None,
+    grade_column: Optional[str] = None,
+    student_id_column: Optional[str] = None,
+    pattern: str = "*-grades-*.csv",
+    summary_file: Optional[str] = None,
+) -> GithubClassroomSummary:
+    """Aggregate pass/fail GitHub Classroom exports into a Blackboard CSV.
+
+    Each grade CSV counts as one task. A student passes a task when
+    points_awarded is at least points_available. Missing rows count as fails
+    for that task because the final score is scaled over all discovered tasks.
+    """
+    input_path = Path(input_dir)
+    template_path = Path(template_file)
+
+    if not input_path.is_dir():
+        raise FileNotFoundError(f"Input directory not found: {input_path}")
+    if not template_path.is_file():
+        raise FileNotFoundError(f"Blackboard template not found: {template_path}")
+
+    fieldnames, template_rows = _load_csv(template_path)
+    target_grade_column = _detect_grade_column(fieldnames, grade_column)
+    target_student_id_column = _detect_student_id_column(fieldnames, student_id_column)
+
+    grade_files = _discover_grade_files(input_path, pattern, template_path)
+    assignments = [_load_assignment(path) for path in grade_files]
+    total_tasks = len(assignments)
+
+    output_path = (
+        Path(output_file) if output_file else input_path / "blackboard_upload.csv"
+    )
+    summary_path = (
+        Path(summary_file)
+        if summary_file
+        else output_path.with_name(f"{output_path.stem}_summary.json")
+    )
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    summary_path.parent.mkdir(parents=True, exist_ok=True)
+
+    template_student_ids = {
+        _normalise_student_id(row.get(target_student_id_column))
+        for row in template_rows
+        if _normalise_student_id(row.get(target_student_id_column))
+    }
+    pass_counts: Dict[str, int] = {student_id: 0 for student_id in template_student_ids}
+    matched_student_ids: Set[str] = set()
+    unmatched_grade_student_ids: Set[str] = set()
+    assignment_summaries: List[AssignmentGradeSummary] = []
+
+    for assignment in assignments:
+        assignment_student_ids = set(assignment.student_passes)
+        matched_ids = assignment_student_ids.intersection(template_student_ids)
+        unmatched_ids = sorted(assignment_student_ids.difference(template_student_ids))
+
+        matched_student_ids.update(matched_ids)
+        unmatched_grade_student_ids.update(unmatched_ids)
+
+        for student_id in matched_ids:
+            if assignment.student_passes[student_id]:
+                pass_counts[student_id] += 1
+
+        passed_students = sum(
+            1
+            for student_id, passed in assignment.student_passes.items()
+            if student_id in template_student_ids and passed
+        )
+        rostered_students = len(matched_ids)
+
+        assignment_summaries.append(
+            AssignmentGradeSummary(
+                file=str(assignment.path),
+                assignment_name=assignment.assignment_name,
+                rows=assignment.rows,
+                rostered_students=rostered_students,
+                passed_students=passed_students,
+                failed_students=rostered_students - passed_students,
+                rows_without_roster_identifier=assignment.rows_without_roster_identifier,
+                duplicate_student_rows=assignment.duplicate_student_rows,
+                unmatched_student_ids=unmatched_ids,
+            )
+        )
+
+    results: List[StudentGradeResult] = []
+    for row in template_rows:
+        student_id = _normalise_student_id(row.get(target_student_id_column))
+        passed_tasks = pass_counts.get(student_id, 0)
+        score = (
+            _format_score(passed_tasks, total_tasks)
+            if student_id in matched_student_ids
+            else ""
+        )
+        row[target_grade_column] = score
+
+        results.append(
+            StudentGradeResult(
+                student_id=student_id,
+                username=str(row.get("Username", "")),
+                first_name=str(row.get("First Name", "")),
+                last_name=str(row.get("Last Name", "")),
+                passed_tasks=passed_tasks,
+                total_tasks=total_tasks,
+                score=score,
+            )
+        )
+
+    with open(output_path, "w", encoding="utf-8-sig", newline="") as fh:
+        writer = csv.DictWriter(fh, fieldnames=fieldnames, extrasaction="ignore")
+        writer.writeheader()
+        writer.writerows(template_rows)
+
+    summary = GithubClassroomSummary(
+        input_dir=str(input_path),
+        template_file=str(template_path),
+        output_file=str(output_path),
+        summary_file=str(summary_path),
+        grade_column=target_grade_column,
+        student_id_column=target_student_id_column,
+        assignment_files=[str(path) for path in grade_files],
+        total_assignments=total_tasks,
+        total_students=len(template_rows),
+        matched_students=len(matched_student_ids),
+        rows_without_roster_identifier=sum(
+            assignment.rows_without_roster_identifier for assignment in assignments
+        ),
+        unmatched_grade_student_ids=sorted(unmatched_grade_student_ids),
+        assignments=assignment_summaries,
+        results=results,
+    )
+
+    with open(summary_path, "w", encoding="utf-8") as fh:
+        json.dump(asdict(summary), fh, indent=2)
+
+    logger.info(
+        "GitHub Classroom gradebook written to %s (%d students, %d tasks)",
+        output_path,
+        len(template_rows),
+        total_tasks,
+    )
+
+    return summary

@@ -25,6 +25,17 @@ Modern CLI tools for processing and normalizing Blackboard bulk downloads locall
 	pip install -e .
 	```
 
+## Development
+Install development tools and enable pre-commit before working on changes:
+
+```bash
+pip install -r requirements-dev.txt
+pre-commit install
+```
+
+The hooks run Ruff and Black locally before each commit, matching the CI lint
+and format checks.
+
 ## Usage
 ## Configuration File
 You can provide a TOML or JSON config file to specify sources and pipeline options for reproducible runs. Use the `-C` or `--config` option with autograde run:
@@ -90,6 +101,24 @@ autograde normalise -i data/renamed -s data/starter.zip
 autograde run -c data/submissions.zip -r data/reports.zip -s data/starter.zip
 ```
 
+### 4. GitHub Classroom to Blackboard Gradebook
+Aggregate pass/fail GitHub Classroom grade exports into a Blackboard upload CSV.
+Each `*-grades-*.csv` file counts as one assessed task, and the output grade is
+scaled to 100. For example, 3 passes across 5 tasks becomes 60. Students with
+no GitHub Classroom submissions are left blank.
+```
+autograde github-classroom \
+  -i data/gh_classroom \
+  -t data/gh_classroom/gc_CMP1140-2526_columns_2026-05-06-08-58-42.csv
+```
+**Options:**
+- `-i, --input` Directory containing GitHub Classroom grade CSV exports
+- `-t, --template` Blackboard gradebook template CSV to fill
+- `-o, --output` Output CSV path (default: `<input>/blackboard_upload.csv`)
+- `--grade-column` Template grade column to fill, if auto-detection is ambiguous
+- `--student-id-column` Template student ID column to match against
+- `--pattern` Glob for GitHub Classroom grade exports (default: `*-grades-*.csv`)
+
 ## Output & Audit
 - Existing submissions are skipped unless `--force` is used
 - Only new or changed submissions are processed
@@ -97,4 +126,3 @@ autograde run -c data/submissions.zip -r data/reports.zip -s data/starter.zip
 
 ## Data Locality & Privacy
 All processing is performed locally. No student data is uploaded or shared externally.
-

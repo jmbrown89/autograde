@@ -14,6 +14,7 @@ except ImportError:
 
 from .core import AuditTrail
 from .runners import (
+    build_github_classroom_gradebook,
     build_report,
     cleanup_submissions,
     diff_submissions,
@@ -1006,6 +1007,117 @@ def cleanup(submissions_dir, remove_dirs, limit, verbose):
         raise click.exceptions.Exit(1)
     except Exception as e:
         click.echo(click.style(f"✗ Cleanup failed: {e}", fg="red"), err=True)
+        if verbose:
+            import traceback
+
+            traceback.print_exc()
+        raise click.exceptions.Exit(1)
+
+
+@cli.command(short_help="Build Blackboard CSV from GitHub Classroom grades")
+@click.option(
+    "-i",
+    "--input",
+    "input_dir",
+    type=click.Path(exists=True, file_okay=False, path_type=Path),
+    required=True,
+    help="Directory containing GitHub Classroom grade CSV exports",
+)
+@click.option(
+    "-t",
+    "--template",
+    "template_file",
+    type=click.Path(exists=True, dir_okay=False, path_type=Path),
+    required=True,
+    help="Blackboard gradebook template CSV to fill",
+)
+@click.option(
+    "-o",
+    "--output",
+    type=click.Path(path_type=Path),
+    default=None,
+    help="Output CSV path (default: <input>/blackboard_upload.csv)",
+)
+@click.option(
+    "--grade-column",
+    default=None,
+    help="Template grade column to fill (auto-detected when unambiguous)",
+)
+@click.option(
+    "--student-id-column",
+    default=None,
+    help="Template student ID column to match against (default: Student ID)",
+)
+@click.option(
+    "--pattern",
+    default="*-grades-*.csv",
+    show_default=True,
+    help="Glob pattern for GitHub Classroom grade CSVs inside --input",
+)
+@click.option(
+    "-v",
+    "--verbose",
+    is_flag=True,
+    help="Enable verbose logging",
+)
+def github_classroom(
+    input_dir,
+    template_file,
+    output,
+    grade_column,
+    student_id_column,
+    pattern,
+    verbose,
+):
+    """
+    Aggregate pass/fail GitHub Classroom exports for Blackboard upload.
+
+    Each matching GitHub Classroom grade CSV counts as one assessed task. A
+    student passes that task when points_awarded is at least points_available.
+    The output fills the selected Blackboard template grade column with:
+
+    \b
+        passed_tasks / total_tasks * 100
+
+    Example:
+
+    \b
+        autograde github-classroom \\
+          -i data/gh_classroom \\
+          -t data/gh_classroom/gc_CMP1140-2526_columns_2026-05-06-08-58-42.csv
+    """
+    _configure_logging(verbose)
+
+    try:
+        summary = build_github_classroom_gradebook(
+            input_dir=str(input_dir),
+            template_file=str(template_file),
+            output_file=str(output) if output else None,
+            grade_column=grade_column,
+            student_id_column=student_id_column,
+            pattern=pattern,
+        )
+        click.echo(
+            click.style(
+                (
+                    "✓ GitHub Classroom gradebook written: "
+                    f"{summary.output_file} "
+                    f"({summary.total_students} students, "
+                    f"{summary.total_assignments} tasks, "
+                    f"{summary.matched_students} matched).\n"
+                    f"Summary: {summary.summary_file}"
+                ),
+                fg="green",
+            )
+        )
+    except FileNotFoundError as e:
+        click.echo(click.style(f"✗ Error: {e}", fg="red"), err=True)
+        raise click.exceptions.Exit(1)
+    except Exception as e:
+        click.echo(
+            click.style(f"✗ GitHub Classroom gradebook failed: {e}", fg="red"),
+            err=True,
+        )
         if verbose:
             import traceback
 

@@ -176,7 +176,9 @@ class SubmissionRenamer:
                 (selected_txt, selected_metadata, len(superseded), superseded)
             )
 
-        selected_submissions = sorted(selected_submissions, key=lambda item: item[0].name)
+        selected_submissions = sorted(
+            selected_submissions, key=lambda item: item[0].name
+        )
 
         for txt_file, metadata, discarded_attempts, superseded_files in tqdm(
             selected_submissions, desc="Processing submissions"
