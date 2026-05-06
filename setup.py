@@ -5,8 +5,8 @@ with open("README.md", "r") as fh:
 
 
 setuptools.setup(
-    name='autograde',
-    version='0.3.0',
+    name="autograde",
+    version="0.3.0",
     author="James Brown",
     description="Tools for processing Blackboard submissions and automated testing",
     long_description=long_desc,
@@ -16,14 +16,14 @@ setuptools.setup(
     package_dir={"": "src"},
     python_requires=">=3.8",
     install_requires=[
-        'click>=7.0',
-        'tqdm>=4.40',
-        'markdown',
-        'pdfkit',
+        "click>=7.0",
+        "tqdm>=4.40",
+        "markdown",
+        "pdfkit",
     ],
     entry_points={
-        'console_scripts': [
-            'autograde=autograde.cli:cli',
+        "console_scripts": [
+            "autograde=autograde.cli:cli",
         ],
     },
     classifiers=[

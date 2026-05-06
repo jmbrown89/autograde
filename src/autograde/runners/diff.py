@@ -496,7 +496,9 @@ def diff_submissions(
     differ = SubmissionDiffer(Path(starter_zip), include_globs=include_globs)
     summary = differ.diff(submissions_path, only_students=only_students, limit=limit)
     if pdf:
-        pdf_results = [result for result in summary.results if result.status == "success"]
+        pdf_results = [
+            result for result in summary.results if result.status == "success"
+        ]
         for result in tqdm(
             pdf_results,
             desc="Rendering report PDFs",

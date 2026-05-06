@@ -25,6 +25,17 @@ Modern CLI tools for processing and normalizing Blackboard bulk downloads locall
 	pip install -e .
 	```
 
+## Development
+Install development tools and enable pre-commit before working on changes:
+
+```bash
+pip install -r requirements-dev.txt
+pre-commit install
+```
+
+The hooks run Ruff and Black locally before each commit, matching the CI lint
+and format checks.
+
 ## Usage
 ## Configuration File
 You can provide a TOML or JSON config file to specify sources and pipeline options for reproducible runs. Use the `-C` or `--config` option with autograde run:

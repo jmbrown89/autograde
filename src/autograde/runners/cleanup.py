@@ -40,7 +40,9 @@ def cleanup_submissions(
         raise FileNotFoundError(f"Submissions directory not found: {submissions_path}")
 
     student_dirs = sorted(
-        d for d in submissions_path.iterdir() if d.is_dir() and not d.name.startswith(".")
+        d
+        for d in submissions_path.iterdir()
+        if d.is_dir() and not d.name.startswith(".")
     )
     if only_students is not None:
         student_dirs = [d for d in student_dirs if d.name in only_students]

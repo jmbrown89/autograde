@@ -63,9 +63,9 @@ def _summarise_trx_file(path: Path) -> dict:
     counters = root.find("./trx:ResultSummary/trx:Counters", ns)
     if counters is None:
         counters = root.find("./ResultSummary/Counters")
-    stdout = root.findtext("./trx:ResultSummary/trx:Output/trx:StdOut", default="", namespaces=ns) or root.findtext(
-        "./ResultSummary/Output/StdOut", default=""
-    )
+    stdout = root.findtext(
+        "./trx:ResultSummary/trx:Output/trx:StdOut", default="", namespaces=ns
+    ) or root.findtext("./ResultSummary/Output/StdOut", default="")
 
     results: List[dict] = []
     for node in root.findall("./trx:Results/trx:UnitTestResult", ns) or root.findall(
@@ -79,11 +79,19 @@ def _summarise_trx_file(path: Path) -> dict:
                 "outcome": outcome,
                 "duration_s": duration_s,
                 "error_message": (
-                    node.findtext("./trx:Output/trx:ErrorInfo/trx:Message", default="", namespaces=ns)
+                    node.findtext(
+                        "./trx:Output/trx:ErrorInfo/trx:Message",
+                        default="",
+                        namespaces=ns,
+                    )
                     or node.findtext("./Output/ErrorInfo/Message", default="")
                 ),
                 "stack_trace": (
-                    node.findtext("./trx:Output/trx:ErrorInfo/trx:StackTrace", default="", namespaces=ns)
+                    node.findtext(
+                        "./trx:Output/trx:ErrorInfo/trx:StackTrace",
+                        default="",
+                        namespaces=ns,
+                    )
                     or node.findtext("./Output/ErrorInfo/StackTrace", default="")
                 ),
             }
@@ -112,9 +120,25 @@ def _status_icon(status: Optional[str]) -> str:
     if status is None:
         return "-"
     value = str(status).lower()
-    if value in {"success", "pass", "passed", "processed", "processed-with-errors", "flattened", "unchanged", "completed"}:
+    if value in {
+        "success",
+        "pass",
+        "passed",
+        "processed",
+        "processed-with-errors",
+        "flattened",
+        "unchanged",
+        "completed",
+    }:
         return "✓"
-    if value in {"fail", "failed", "error", "timeout", "missing-code-dir", "structure-mismatch"}:
+    if value in {
+        "fail",
+        "failed",
+        "error",
+        "timeout",
+        "missing-code-dir",
+        "structure-mismatch",
+    }:
         return "✗"
     return "•"
 
@@ -147,9 +171,15 @@ def _append_pipeline_summary(
 
     if rename_entry:
         discarded_attempts = int(rename_entry.get("discarded_attempts", 0) or 0)
-        lines.append(f"- {_status_icon(rename_entry.get('status'))} Rename: {rename_entry.get('status', '-')}")
-        lines.append(f"  - archives extracted: {rename_entry.get('extracted_files', 0)}")
-        lines.append(f"  - report matched: {_bool_icon(rename_entry.get('report_matched', False))}")
+        lines.append(
+            f"- {_status_icon(rename_entry.get('status'))} Rename: {rename_entry.get('status', '-')}"
+        )
+        lines.append(
+            f"  - archives extracted: {rename_entry.get('extracted_files', 0)}"
+        )
+        lines.append(
+            f"  - report matched: {_bool_icon(rename_entry.get('report_matched', False))}"
+        )
         lines.append(f"  - older attempts discarded: {discarded_attempts}")
     else:
         lines.append("- • Rename: -")
@@ -176,7 +206,9 @@ def _append_pipeline_summary(
         }
 
     if diff_entry:
-        lines.append(f"- {_status_icon(diff_entry.get('status'))} Diff: {diff_entry.get('status', '-')}")
+        lines.append(
+            f"- {_status_icon(diff_entry.get('status'))} Diff: {diff_entry.get('status', '-')}"
+        )
         lines.append(f"  - changed files: {diff_entry.get('changed_files', 0)}")
         lines.append(f"  - added: {diff_entry.get('added_files', 0)}")
         lines.append(f"  - modified: {diff_entry.get('modified_files', 0)}")
@@ -186,7 +218,9 @@ def _append_pipeline_summary(
 
     total_steps, steps_passed, steps_failed = _summarise_validation(validate_data)
     if validate_data:
-        lines.append(f"- {_status_icon(validate_data.get('status'))} Validate: {validate_data.get('status', '-')}")
+        lines.append(
+            f"- {_status_icon(validate_data.get('status'))} Validate: {validate_data.get('status', '-')}"
+        )
         lines.append(f"  - steps passed: {steps_passed}/{total_steps}")
         lines.append(f"  - steps failed: {steps_failed}")
     else:
@@ -195,8 +229,12 @@ def _append_pipeline_summary(
     if trx_runs:
         successful = [run for run in trx_runs if run.get("status") == "success"]
         total = sum(int(run.get("counters", {}).get("total", 0)) for run in successful)
-        failed = sum(int(run.get("counters", {}).get("failed", 0)) for run in successful)
-        lines.append(f"- {'✓' if failed == 0 else '✗'} Tests: {len(trx_runs)} .trx file(s)")
+        failed = sum(
+            int(run.get("counters", {}).get("failed", 0)) for run in successful
+        )
+        lines.append(
+            f"- {'✓' if failed == 0 else '✗'} Tests: {len(trx_runs)} .trx file(s)"
+        )
         lines.append(f"  - passed: {total - failed}/{total}")
         lines.append(f"  - failed: {failed}")
     else:
@@ -204,8 +242,14 @@ def _append_pipeline_summary(
 
     errors_file = student_dir / "errors.txt"
     if errors_file.exists():
-        errors = [line.strip() for line in errors_file.read_text(encoding="utf-8").splitlines() if line.strip()]
-        lines.append(f"- {'✗' if errors else '✓'} Logged processing issues: {len(errors)}")
+        errors = [
+            line.strip()
+            for line in errors_file.read_text(encoding="utf-8").splitlines()
+            if line.strip()
+        ]
+        lines.append(
+            f"- {'✗' if errors else '✓'} Logged processing issues: {len(errors)}"
+        )
     else:
         lines.append("- ✓ Logged processing issues: 0")
 
@@ -223,7 +267,9 @@ def _append_validation(lines: List[str], validate_data: Optional[dict]) -> None:
 
     steps = validate_data.get("steps", [])
     if not steps:
-        lines.append(f"- {_status_icon(validate_data.get('status'))} Validation: no steps recorded")
+        lines.append(
+            f"- {_status_icon(validate_data.get('status'))} Validation: no steps recorded"
+        )
         lines.append("")
         return
 
@@ -243,7 +289,9 @@ def _append_validation(lines: List[str], validate_data: Optional[dict]) -> None:
     lines.append("")
 
 
-def _append_trx_results(lines: List[str], student_dir: Path, trx_runs: List[dict]) -> None:
+def _append_trx_results(
+    lines: List[str], student_dir: Path, trx_runs: List[dict]
+) -> None:
     lines.append("## Tests")
     lines.append("")
 
@@ -279,7 +327,9 @@ def _append_trx_results(lines: List[str], student_dir: Path, trx_runs: List[dict
                     summary += f", {_format_duration_seconds(test['duration_s'])}"
                 summary += ")"
                 if test.get("error_message"):
-                    summary += f" - {str(test['error_message']).strip().splitlines()[0][:120]}"
+                    summary += (
+                        f" - {str(test['error_message']).strip().splitlines()[0][:120]}"
+                    )
                 lines.append(summary)
         else:
             lines.append("- Failed tests: none")
@@ -298,11 +348,15 @@ def _append_diff(lines: List[str], diff_data: Optional[dict]) -> None:
 
     diffs = diff_data.get("diffs", [])
     lines.append(f"- Changed files: {len(diffs)}")
-    lines.append(f"- Added: {sum(1 for diff in diffs if diff.get('status') == 'added')}")
+    lines.append(
+        f"- Added: {sum(1 for diff in diffs if diff.get('status') == 'added')}"
+    )
     lines.append(
         f"- Modified: {sum(1 for diff in diffs if diff.get('status') == 'modified')}"
     )
-    lines.append(f"- Removed: {sum(1 for diff in diffs if diff.get('status') == 'removed')}")
+    lines.append(
+        f"- Removed: {sum(1 for diff in diffs if diff.get('status') == 'removed')}"
+    )
     lines.append("")
 
     if not diffs:
