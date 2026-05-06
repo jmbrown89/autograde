@@ -13,6 +13,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent / "src"))
 from autograde.cli import cli
 from autograde.runners.cleanup import cleanup_submissions
 from autograde.runners.diff import diff_submissions
+from autograde.runners.github_classroom import build_github_classroom_gradebook
 from autograde.runners.normalise import normalise_submissions
 from autograde.runners.rename import rename_submissions
 from autograde.runners.report import build_report
@@ -24,6 +25,14 @@ def _write_zip(zip_path: Path, files: dict[str, str]) -> None:
     with ZipFile(zip_path, "w") as zf:
         for name, content in files.items():
             zf.writestr(name, content)
+
+
+def _write_csv(csv_path: Path, fieldnames: list[str], rows: list[dict]) -> None:
+    csv_path.parent.mkdir(parents=True, exist_ok=True)
+    with csv_path.open("w", encoding="utf-8", newline="") as fh:
+        writer = csv.DictWriter(fh, fieldnames=fieldnames)
+        writer.writeheader()
+        writer.writerows(rows)
 
 
 def _build_fake_blackboard_dataset(base_dir: Path) -> dict[str, Path]:
@@ -253,7 +262,9 @@ def test_run_command_force_reprocesses_all(tmp_path: Path) -> None:
     assert rename_step["details"]["skipped_existing"] == 0
 
 
-def test_rename_keeps_latest_attempt_and_flags_discarded_attempts(tmp_path: Path) -> None:
+def test_rename_keeps_latest_attempt_and_flags_discarded_attempts(
+    tmp_path: Path,
+) -> None:
     data_dir = tmp_path / "data"
     data_dir.mkdir(parents=True, exist_ok=True)
 
@@ -268,8 +279,12 @@ def test_rename_keeps_latest_attempt_and_flags_discarded_attempts(tmp_path: Path
 
     old_zip = data_dir / old_zip_name
     new_zip = data_dir / new_zip_name
-    _write_zip(old_zip, {"Submission/Leaderboard.App/Program.cs": "class ProgramOld {}\n"})
-    _write_zip(new_zip, {"Submission/Leaderboard.App/Program.cs": "class ProgramNew {}\n"})
+    _write_zip(
+        old_zip, {"Submission/Leaderboard.App/Program.cs": "class ProgramOld {}\n"}
+    )
+    _write_zip(
+        new_zip, {"Submission/Leaderboard.App/Program.cs": "class ProgramNew {}\n"}
+    )
 
     old_txt_name = (
         "Assessment Item 1 Supporting Documentation Upload (Code)_11111111_attempt_"
@@ -321,7 +336,9 @@ def test_rename_keeps_latest_attempt_and_flags_discarded_attempts(tmp_path: Path
     ).read_text(encoding="utf-8")
     assert "ProgramNew" in program
 
-    payload = json.loads((output_dir / "rename_summary.json").read_text(encoding="utf-8"))
+    payload = json.loads(
+        (output_dir / "rename_summary.json").read_text(encoding="utf-8")
+    )
     assert payload["unique_students"] == 1
     assert payload["superseded_attempts"] == 1
     assert payload["results"][0]["discarded_attempts"] == 1
@@ -361,7 +378,9 @@ def test_diff_submissions_generates_snippet_reports(tmp_path: Path) -> None:
 
     summary_file = dataset["output_dir"] / "code_diff_summary.json"
     assert summary_file.is_file()
-    assert (dataset["output_dir"] / "John_Smith_(11111111)" / "code_diff.json").is_file()
+    assert (
+        dataset["output_dir"] / "John_Smith_(11111111)" / "code_diff.json"
+    ).is_file()
 
 
 def test_diff_submissions_include_globs_filters_files(tmp_path: Path) -> None:
@@ -678,6 +697,207 @@ def _write_trx_results(student_dir: Path, failed: bool = False) -> None:
         ),
         encoding="utf-8",
     )
+
+
+def _write_github_classroom_export(
+    csv_path: Path,
+    assignment_name: str,
+    grades: list[tuple[str, int]],
+) -> None:
+    rows = []
+    for student_id, points_awarded in grades:
+        rows.append(
+            {
+                "assignment_name": assignment_name,
+                "assignment_url": "https://classroom.github.com/example",
+                "starter_code_url": "https://api.github.com/repos/example/starter",
+                "github_username": student_id or "missing-roster-user",
+                "roster_identifier": (
+                    f"{student_id}@students.lincoln.ac.uk" if student_id else ""
+                ),
+                "student_repository_name": f"repo-{student_id or 'missing'}",
+                "student_repository_url": "https://github.com/example/repo",
+                "submission_timestamp": "2026-05-01 12:00:00 UTC",
+                "points_awarded": str(points_awarded),
+                "points_available": "1",
+            }
+        )
+    _write_csv(
+        csv_path,
+        [
+            "assignment_name",
+            "assignment_url",
+            "starter_code_url",
+            "github_username",
+            "roster_identifier",
+            "student_repository_name",
+            "student_repository_url",
+            "submission_timestamp",
+            "points_awarded",
+            "points_available",
+        ],
+        rows,
+    )
+
+
+def test_github_classroom_gradebook_scales_passes_into_blackboard_template(
+    tmp_path: Path,
+) -> None:
+    input_dir = tmp_path / "gh_classroom"
+    grade_column = "Assessment Item 2 [Total Pts: 100 Score] |123"
+    template = input_dir / "gc_template.csv"
+    _write_csv(
+        template,
+        [
+            "Last Name",
+            "First Name",
+            "Username",
+            "Student ID",
+            "Last Access",
+            "Availability",
+            grade_column,
+        ],
+        [
+            {
+                "Last Name": "Smith",
+                "First Name": "Alice",
+                "Username": "11111111",
+                "Student ID": "11111111",
+                "Last Access": "",
+                "Availability": "Yes",
+                grade_column: "",
+            },
+            {
+                "Last Name": "Jones",
+                "First Name": "Bob",
+                "Username": "22222222",
+                "Student ID": "22222222",
+                "Last Access": "",
+                "Availability": "Yes",
+                grade_column: "",
+            },
+            {
+                "Last Name": "Taylor",
+                "First Name": "Cara",
+                "Username": "33333333",
+                "Student ID": "33333333",
+                "Last Access": "",
+                "Availability": "Yes",
+                grade_column: "",
+            },
+            {
+                "Last Name": "Wilson",
+                "First Name": "Dana",
+                "Username": "44444444",
+                "Student ID": "44444444",
+                "Last Access": "",
+                "Availability": "Yes",
+                grade_column: "",
+            },
+        ],
+    )
+
+    _write_github_classroom_export(
+        input_dir / "workshop-1-grades-1.csv",
+        "Workshop 1",
+        [("11111111", 1), ("22222222", 1), ("99999999", 1), ("", 0)],
+    )
+    _write_github_classroom_export(
+        input_dir / "workshop-2-grades-1.csv",
+        "Workshop 2",
+        [("11111111", 1), ("22222222", 0)],
+    )
+    _write_github_classroom_export(
+        input_dir / "workshop-3-grades-1.csv",
+        "Workshop 3",
+        [("11111111", 1), ("33333333", 1)],
+    )
+    _write_github_classroom_export(
+        input_dir / "workshop-4-grades-1.csv",
+        "Workshop 4",
+        [("11111111", 0), ("22222222", 0)],
+    )
+    _write_github_classroom_export(
+        input_dir / "workshop-5-grades-1.csv",
+        "Workshop 5",
+        [("11111111", 0), ("22222222", 1), ("33333333", 1)],
+    )
+
+    summary = build_github_classroom_gradebook(
+        input_dir=str(input_dir),
+        template_file=str(template),
+    )
+
+    assert summary.total_assignments == 5
+    assert summary.total_students == 4
+    assert summary.matched_students == 3
+    assert summary.rows_without_roster_identifier == 1
+    assert summary.unmatched_grade_student_ids == ["99999999"]
+
+    rows = list(
+        csv.DictReader(Path(summary.output_file).open(encoding="utf-8-sig", newline=""))
+    )
+    alice = next(row for row in rows if row["Student ID"] == "11111111")
+    bob = next(row for row in rows if row["Student ID"] == "22222222")
+    cara = next(row for row in rows if row["Student ID"] == "33333333")
+    dana = next(row for row in rows if row["Student ID"] == "44444444")
+
+    assert alice[grade_column] == "60"
+    assert bob[grade_column] == "40"
+    assert cara[grade_column] == "40"
+    assert dana[grade_column] == ""
+    assert alice["Last Name"] == "Smith"
+    assert Path(summary.summary_file).is_file()
+
+
+def test_github_classroom_cli_command(tmp_path: Path) -> None:
+    input_dir = tmp_path / "gh_classroom"
+    grade_column = "Coursework [Total Pts: 100 Score] |456"
+    template = input_dir / "gc_template.csv"
+    output = input_dir / "upload.csv"
+    _write_csv(
+        template,
+        ["Last Name", "First Name", "Username", "Student ID", grade_column],
+        [
+            {
+                "Last Name": "Smith",
+                "First Name": "Alice",
+                "Username": "11111111",
+                "Student ID": "11111111",
+                grade_column: "",
+            }
+        ],
+    )
+    _write_github_classroom_export(
+        input_dir / "workshop-1-grades-1.csv",
+        "Workshop 1",
+        [("11111111", 1)],
+    )
+    _write_github_classroom_export(
+        input_dir / "workshop-2-grades-1.csv",
+        "Workshop 2",
+        [("11111111", 0)],
+    )
+
+    runner = CliRunner()
+    result = runner.invoke(
+        cli,
+        [
+            "github-classroom",
+            "-i",
+            str(input_dir),
+            "-t",
+            str(template),
+            "-o",
+            str(output),
+        ],
+    )
+
+    assert result.exit_code == 0, result.output
+    assert "GitHub Classroom gradebook written" in result.output
+    rows = list(csv.DictReader(output.open(encoding="utf-8-sig", newline="")))
+    assert rows[0][grade_column] == "50"
+    assert (input_dir / "upload_summary.json").is_file()
 
 
 def test_build_report_produces_csv_with_validate_columns(tmp_path: Path) -> None:
