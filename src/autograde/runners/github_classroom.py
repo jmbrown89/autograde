@@ -5,8 +5,10 @@ from __future__ import annotations
 import csv
 import json
 import logging
+from collections import Counter
 from dataclasses import asdict, dataclass, field
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
+from html import escape
 from pathlib import Path
 from typing import Dict, List, Optional, Sequence, Set, Tuple
 
@@ -55,11 +57,33 @@ class StudentGradeResult:
 
 
 @dataclass
+class ScoreHistogramBucket:
+    score: str
+    label: str
+    count: int
+
+
+@dataclass
+class UnmatchedGithubHandle:
+    assignment_name: str
+    file: str
+    github_username: str
+    student_repository_name: str
+    student_repository_url: str
+    submission_timestamp: str
+    points_awarded: str
+    points_available: str
+
+
+@dataclass
 class GithubClassroomSummary:
     input_dir: str
     template_file: str
     output_file: str
     summary_file: str
+    histogram_file: str
+    histogram_svg_file: str
+    unmatched_handles_file: str
     grade_column: str
     student_id_column: str
     assignment_files: List[str]
@@ -68,6 +92,8 @@ class GithubClassroomSummary:
     matched_students: int
     rows_without_roster_identifier: int
     unmatched_grade_student_ids: List[str]
+    histogram: List[ScoreHistogramBucket]
+    unmatched_handles: List[UnmatchedGithubHandle]
     assignments: List[AssignmentGradeSummary]
     results: List[StudentGradeResult]
 
@@ -78,6 +104,7 @@ class _AssignmentGrades:
     assignment_name: str
     rows: int
     student_passes: Dict[str, bool]
+    unmatched_handles: List[UnmatchedGithubHandle]
     rows_without_roster_identifier: int
     duplicate_student_rows: int
 
@@ -135,6 +162,7 @@ def _load_assignment(path: Path) -> _AssignmentGrades:
         )
 
     student_passes: Dict[str, bool] = {}
+    unmatched_handles: List[UnmatchedGithubHandle] = []
     missing_roster = 0
     duplicate_rows = 0
     assignment_name = path.stem
@@ -146,6 +174,18 @@ def _load_assignment(path: Path) -> _AssignmentGrades:
         student_id = _normalise_student_id(row.get("roster_identifier"))
         if not student_id:
             missing_roster += 1
+            unmatched_handles.append(
+                UnmatchedGithubHandle(
+                    assignment_name=assignment_name,
+                    file=str(path),
+                    github_username=str(row.get("github_username", "")),
+                    student_repository_name=str(row.get("student_repository_name", "")),
+                    student_repository_url=str(row.get("student_repository_url", "")),
+                    submission_timestamp=str(row.get("submission_timestamp", "")),
+                    points_awarded=str(row.get("points_awarded", "")),
+                    points_available=str(row.get("points_available", "")),
+                )
+            )
             continue
 
         passed = _row_is_pass(row)
@@ -160,6 +200,7 @@ def _load_assignment(path: Path) -> _AssignmentGrades:
         assignment_name=assignment_name,
         rows=len(rows),
         student_passes=student_passes,
+        unmatched_handles=unmatched_handles,
         rows_without_roster_identifier=missing_roster,
         duplicate_student_rows=duplicate_rows,
     )
@@ -235,6 +276,115 @@ def _discover_grade_files(
     return files
 
 
+def _score_sort_key(score: str) -> Tuple[int, Decimal]:
+    if score == "":
+        return (0, Decimal("-1"))
+    return (1, Decimal(score))
+
+
+def _score_label(score: str) -> str:
+    return "No submissions" if score == "" else score
+
+
+def _build_histogram(results: List[StudentGradeResult]) -> List[ScoreHistogramBucket]:
+    counts = Counter(result.score for result in results)
+    return [
+        ScoreHistogramBucket(
+            score=score, label=_score_label(score), count=counts[score]
+        )
+        for score in sorted(counts, key=_score_sort_key)
+    ]
+
+
+def _write_histogram_csv(path: Path, histogram: List[ScoreHistogramBucket]) -> None:
+    with open(path, "w", encoding="utf-8", newline="") as fh:
+        writer = csv.DictWriter(fh, fieldnames=["score", "label", "count"])
+        writer.writeheader()
+        for bucket in histogram:
+            writer.writerow(
+                {
+                    "score": bucket.score,
+                    "label": bucket.label,
+                    "count": bucket.count,
+                }
+            )
+
+
+def _write_histogram_svg(path: Path, histogram: List[ScoreHistogramBucket]) -> None:
+    width = 860
+    height = 420
+    margin_left = 70
+    margin_right = 30
+    margin_top = 44
+    margin_bottom = 82
+    chart_width = width - margin_left - margin_right
+    chart_height = height - margin_top - margin_bottom
+    max_count = max((bucket.count for bucket in histogram), default=1)
+    bar_gap = 12
+    bar_width = (
+        max(16, int((chart_width - (len(histogram) - 1) * bar_gap) / len(histogram)))
+        if histogram
+        else chart_width
+    )
+
+    lines = [
+        '<?xml version="1.0" encoding="UTF-8"?>',
+        f'<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" viewBox="0 0 {width} {height}">',
+        '<rect width="100%" height="100%" fill="#ffffff"/>',
+        '<text x="28" y="28" font-family="Arial, sans-serif" font-size="18" font-weight="700" fill="#24292f">GitHub Classroom Grade Histogram</text>',
+        f'<line x1="{margin_left}" y1="{margin_top + chart_height}" x2="{width - margin_right}" y2="{margin_top + chart_height}" stroke="#8c959f" stroke-width="1"/>',
+        f'<line x1="{margin_left}" y1="{margin_top}" x2="{margin_left}" y2="{margin_top + chart_height}" stroke="#8c959f" stroke-width="1"/>',
+    ]
+
+    for index, bucket in enumerate(histogram):
+        x = margin_left + index * (bar_width + bar_gap)
+        bar_height = int((bucket.count / max_count) * chart_height) if max_count else 0
+        y = margin_top + chart_height - bar_height
+        label = escape(bucket.label)
+        count = str(bucket.count)
+        lines.extend(
+            [
+                f'<rect x="{x}" y="{y}" width="{bar_width}" height="{bar_height}" fill="#2f80ed"/>',
+                f'<text x="{x + bar_width / 2:.1f}" y="{max(16, y - 7)}" text-anchor="middle" font-family="Arial, sans-serif" font-size="12" fill="#24292f">{count}</text>',
+                f'<text x="{x + bar_width / 2:.1f}" y="{margin_top + chart_height + 22}" text-anchor="middle" font-family="Arial, sans-serif" font-size="12" fill="#24292f">{label}</text>',
+            ]
+        )
+
+    lines.append("</svg>")
+    path.write_text("\n".join(lines), encoding="utf-8")
+
+
+def _write_unmatched_handles_csv(
+    path: Path, unmatched_handles: List[UnmatchedGithubHandle]
+) -> None:
+    fieldnames = [
+        "assignment_name",
+        "file",
+        "github_username",
+        "student_repository_name",
+        "student_repository_url",
+        "submission_timestamp",
+        "points_awarded",
+        "points_available",
+    ]
+    with open(path, "w", encoding="utf-8", newline="") as fh:
+        writer = csv.DictWriter(fh, fieldnames=fieldnames)
+        writer.writeheader()
+        for handle in unmatched_handles:
+            writer.writerow(
+                {
+                    "assignment_name": handle.assignment_name,
+                    "file": handle.file,
+                    "github_username": handle.github_username,
+                    "student_repository_name": handle.student_repository_name,
+                    "student_repository_url": handle.student_repository_url,
+                    "submission_timestamp": handle.submission_timestamp,
+                    "points_awarded": handle.points_awarded,
+                    "points_available": handle.points_available,
+                }
+            )
+
+
 def build_github_classroom_gradebook(
     input_dir: str,
     template_file: str,
@@ -274,6 +424,11 @@ def build_github_classroom_gradebook(
         if summary_file
         else output_path.with_name(f"{output_path.stem}_summary.json")
     )
+    histogram_path = output_path.with_name(f"{output_path.stem}_histogram.csv")
+    histogram_svg_path = output_path.with_name(f"{output_path.stem}_histogram.svg")
+    unmatched_handles_path = output_path.with_name(
+        f"{output_path.stem}_unmatched_handles.csv"
+    )
     output_path.parent.mkdir(parents=True, exist_ok=True)
     summary_path.parent.mkdir(parents=True, exist_ok=True)
 
@@ -285,6 +440,7 @@ def build_github_classroom_gradebook(
     pass_counts: Dict[str, int] = {student_id: 0 for student_id in template_student_ids}
     matched_student_ids: Set[str] = set()
     unmatched_grade_student_ids: Set[str] = set()
+    unmatched_handles: List[UnmatchedGithubHandle] = []
     assignment_summaries: List[AssignmentGradeSummary] = []
 
     for assignment in assignments:
@@ -294,6 +450,7 @@ def build_github_classroom_gradebook(
 
         matched_student_ids.update(matched_ids)
         unmatched_grade_student_ids.update(unmatched_ids)
+        unmatched_handles.extend(assignment.unmatched_handles)
 
         for student_id in matched_ids:
             if assignment.student_passes[student_id]:
@@ -348,11 +505,19 @@ def build_github_classroom_gradebook(
         writer.writeheader()
         writer.writerows(template_rows)
 
+    histogram = _build_histogram(results)
+    _write_histogram_csv(histogram_path, histogram)
+    _write_histogram_svg(histogram_svg_path, histogram)
+    _write_unmatched_handles_csv(unmatched_handles_path, unmatched_handles)
+
     summary = GithubClassroomSummary(
         input_dir=str(input_path),
         template_file=str(template_path),
         output_file=str(output_path),
         summary_file=str(summary_path),
+        histogram_file=str(histogram_path),
+        histogram_svg_file=str(histogram_svg_path),
+        unmatched_handles_file=str(unmatched_handles_path),
         grade_column=target_grade_column,
         student_id_column=target_student_id_column,
         assignment_files=[str(path) for path in grade_files],
@@ -363,6 +528,8 @@ def build_github_classroom_gradebook(
             assignment.rows_without_roster_identifier for assignment in assignments
         ),
         unmatched_grade_student_ids=sorted(unmatched_grade_student_ids),
+        histogram=histogram,
+        unmatched_handles=unmatched_handles,
         assignments=assignment_summaries,
         results=results,
     )

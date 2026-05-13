@@ -1105,7 +1105,9 @@ def github_classroom(
                     f"({summary.total_students} students, "
                     f"{summary.total_assignments} tasks, "
                     f"{summary.matched_students} matched).\n"
-                    f"Summary: {summary.summary_file}"
+                    f"Summary: {summary.summary_file}\n"
+                    f"Histogram: {summary.histogram_svg_file}\n"
+                    f"Unmatched handles: {summary.unmatched_handles_file}"
                 ),
                 fg="green",
             )

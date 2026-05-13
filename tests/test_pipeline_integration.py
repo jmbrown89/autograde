@@ -840,6 +840,13 @@ def test_github_classroom_gradebook_scales_passes_into_blackboard_template(
     assert summary.matched_students == 3
     assert summary.rows_without_roster_identifier == 1
     assert summary.unmatched_grade_student_ids == ["99999999"]
+    assert [(bucket.label, bucket.count) for bucket in summary.histogram] == [
+        ("No submissions", 1),
+        ("40", 2),
+        ("60", 1),
+    ]
+    assert len(summary.unmatched_handles) == 1
+    assert summary.unmatched_handles[0].github_username == "missing-roster-user"
 
     rows = list(
         csv.DictReader(Path(summary.output_file).open(encoding="utf-8-sig", newline=""))
@@ -855,6 +862,24 @@ def test_github_classroom_gradebook_scales_passes_into_blackboard_template(
     assert dana[grade_column] == ""
     assert alice["Last Name"] == "Smith"
     assert Path(summary.summary_file).is_file()
+    assert Path(summary.histogram_file).is_file()
+    assert Path(summary.histogram_svg_file).is_file()
+    assert Path(summary.unmatched_handles_file).is_file()
+
+    histogram_rows = list(
+        csv.DictReader(Path(summary.histogram_file).open(encoding="utf-8"))
+    )
+    assert histogram_rows == [
+        {"score": "", "label": "No submissions", "count": "1"},
+        {"score": "40", "label": "40", "count": "2"},
+        {"score": "60", "label": "60", "count": "1"},
+    ]
+
+    unmatched_rows = list(
+        csv.DictReader(Path(summary.unmatched_handles_file).open(encoding="utf-8"))
+    )
+    assert unmatched_rows[0]["github_username"] == "missing-roster-user"
+    assert unmatched_rows[0]["assignment_name"] == "Workshop 1"
 
 
 def test_github_classroom_cli_command(tmp_path: Path) -> None:
@@ -902,9 +927,14 @@ def test_github_classroom_cli_command(tmp_path: Path) -> None:
 
     assert result.exit_code == 0, result.output
     assert "GitHub Classroom gradebook written" in result.output
+    assert "Histogram:" in result.output
+    assert "Unmatched handles:" in result.output
     rows = list(csv.DictReader(output.open(encoding="utf-8-sig", newline="")))
     assert rows[0][grade_column] == "50"
     assert (input_dir / "upload_summary.json").is_file()
+    assert (input_dir / "upload_histogram.csv").is_file()
+    assert (input_dir / "upload_histogram.svg").is_file()
+    assert (input_dir / "upload_unmatched_handles.csv").is_file()
 
 
 def test_build_report_produces_csv_with_validate_columns(tmp_path: Path) -> None:

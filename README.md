@@ -105,7 +105,8 @@ autograde run -c data/submissions.zip -r data/reports.zip -s data/starter.zip
 Aggregate pass/fail GitHub Classroom grade exports into a Blackboard upload CSV.
 Each `*-grades-*.csv` file counts as one assessed task, and the output grade is
 scaled to 100. For example, 3 passes across 5 tasks becomes 60. Students with
-no GitHub Classroom submissions are left blank.
+no GitHub Classroom submissions are left blank. The command also writes a score
+histogram and a CSV of GitHub handles that did not have a roster email address.
 ```
 autograde github-classroom \
   -i data/gh_classroom \
@@ -118,6 +119,12 @@ autograde github-classroom \
 - `--grade-column` Template grade column to fill, if auto-detection is ambiguous
 - `--student-id-column` Template student ID column to match against
 - `--pattern` Glob for GitHub Classroom grade exports (default: `*-grades-*.csv`)
+
+Additional outputs are written beside the upload CSV:
+- `<output-stem>_summary.json`
+- `<output-stem>_histogram.csv`
+- `<output-stem>_histogram.svg`
+- `<output-stem>_unmatched_handles.csv`
 
 ## Output & Audit
 - Existing submissions are skipped unless `--force` is used
