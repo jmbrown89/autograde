@@ -123,6 +123,10 @@ autograde github-classroom \
   a timezone, e.g. `2026-05-12T17:00:00+01:00`
 - `--admin-output` Optional admin CSV path with one row per student and
   per-workshop merit and late-mark columns
+- `--submission-timestamp-source` Timestamp source for admin late penalties.
+  Defaults to `latest-commit`, which uses `gh api` to read each repository HEAD
+  commit timestamp. Use `csv` to fall back to the GitHub Classroom
+  `submission_timestamp` column.
 
 Additional outputs are written beside the upload CSV:
 - `<output-stem>_summary.json`

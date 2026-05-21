@@ -1069,6 +1069,17 @@ def cleanup(submissions_dir, remove_dirs, limit, verbose):
     help="Optional admin CSV path for per-workshop merit and late marks",
 )
 @click.option(
+    "--submission-timestamp-source",
+    type=click.Choice(["latest-commit", "csv"], case_sensitive=False),
+    default="latest-commit",
+    show_default=True,
+    help=(
+        "Timestamp source for admin late penalties. latest-commit uses gh api "
+        "to read each repository HEAD commit timestamp; csv uses the "
+        "GitHub Classroom submission_timestamp column."
+    ),
+)
+@click.option(
     "-v",
     "--verbose",
     is_flag=True,
@@ -1083,6 +1094,7 @@ def github_classroom(
     pattern,
     deadline,
     admin_output,
+    submission_timestamp_source,
     verbose,
 ):
     """
@@ -1114,6 +1126,7 @@ def github_classroom(
             pattern=pattern,
             deadline=deadline,
             admin_report_file=str(admin_output) if admin_output else None,
+            submission_timestamp_source=submission_timestamp_source,
         )
         admin_msg = (
             f"\nAdmin report: {summary.admin_report_file} "

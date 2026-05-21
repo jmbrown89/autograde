@@ -939,11 +939,13 @@ def test_github_classroom_admin_report_applies_daily_late_penalties(
         input_dir=str(input_dir),
         template_file=str(template),
         deadline=deadline,
+        submission_timestamp_source="csv",
     )
 
     assert summary.deadline == "2026-05-12T17:00:00+01:00"
     assert summary.admin_report_file is not None
     assert summary.late_submission_count == 1
+    assert summary.submission_timestamp_source == "csv"
 
     upload_rows = list(
         csv.DictReader(Path(summary.output_file).open(encoding="utf-8-sig"))
@@ -961,11 +963,82 @@ def test_github_classroom_admin_report_applies_daily_late_penalties(
     assert row["Workshop 4 merit_mark"] == "100"
     assert row["Workshop 4 late_mark"] == "90"
     assert row["Workshop 4 submission_timestamp"] == one_minute_late
+    assert row["Workshop 4 classroom_submission_timestamp"] == one_minute_late
+    assert row["Workshop 4 submission_timestamp_source"] == "csv"
 
     assert row["Workshop 5 submission_timestamp"] == ""
     assert row["Workshop 5 days_late"] == ""
     assert row["Workshop 5 merit_mark"] == "0"
     assert row["Workshop 5 late_mark"] == "0"
+
+
+def test_github_classroom_admin_report_can_use_latest_commit_timestamps(
+    tmp_path: Path,
+) -> None:
+    input_dir = tmp_path / "gh_classroom"
+    grade_column = "Assessment Item 2 [Total Pts: 100 Score] |123"
+    template = input_dir / "gc_template.csv"
+    _write_csv(
+        template,
+        ["Last Name", "First Name", "Username", "Student ID", grade_column],
+        [
+            {
+                "Last Name": "Smith",
+                "First Name": "Alice",
+                "Username": "11111111",
+                "Student ID": "11111111",
+                grade_column: "",
+            }
+        ],
+    )
+
+    deadline = "2026-05-12T17:00:00+01:00"
+    classroom_timestamp = "2026-04-28 10:07:57 UTC"
+    latest_commit_timestamp = "2026-05-12T16:01:00Z"
+    lookup_urls = []
+
+    def fake_latest_commit_lookup(repository_url: str) -> str:
+        lookup_urls.append(repository_url)
+        return latest_commit_timestamp
+
+    _write_github_classroom_export(
+        input_dir / "workshop-1-grades-1.csv",
+        "Workshop 1",
+        [("11111111", 1, classroom_timestamp)],
+    )
+    _write_github_classroom_export(
+        input_dir / "workshop-2-grades-1.csv",
+        "Workshop 2",
+        [("11111111", 0, "")],
+    )
+
+    summary = build_github_classroom_gradebook(
+        input_dir=str(input_dir),
+        template_file=str(template),
+        deadline=deadline,
+        latest_commit_timestamp_lookup=fake_latest_commit_lookup,
+    )
+
+    assert summary.submission_timestamp_source == "latest-commit"
+    assert summary.admin_report_file is not None
+    assert summary.late_submission_count == 1
+    assert lookup_urls == ["https://github.com/example/repo"]
+
+    rows = list(csv.DictReader(Path(summary.admin_report_file).open(encoding="utf-8")))
+    row = rows[0]
+
+    assert row["portfolio_merit_mark"] == "50"
+    assert row["portfolio_late_mark"] == "45"
+    assert row["Workshop 1 submission_timestamp"] == latest_commit_timestamp
+    assert row["Workshop 1 classroom_submission_timestamp"] == classroom_timestamp
+    assert row["Workshop 1 submission_timestamp_source"] == "latest-commit"
+    assert row["Workshop 1 days_late"] == "1"
+    assert row["Workshop 1 late_mark"] == "90"
+    assert row["Workshop 2 submission_timestamp"] == ""
+    assert row["Workshop 2 submission_timestamp_source"] == ""
+    assert row["Workshop 2 days_late"] == ""
+    assert row["Workshop 2 merit_mark"] == "0"
+    assert row["Workshop 2 late_mark"] == "0"
 
 
 def test_github_classroom_cli_command(tmp_path: Path) -> None:

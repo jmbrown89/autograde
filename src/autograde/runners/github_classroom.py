@@ -6,13 +6,15 @@ import csv
 import json
 import logging
 import math
+import subprocess
+import urllib.parse
 from collections import Counter
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from html import escape
 from pathlib import Path
-from typing import Dict, List, Optional, Sequence, Set, Tuple
+from typing import Callable, Dict, List, Optional, Sequence, Set, Tuple
 
 try:
     from zoneinfo import ZoneInfo
@@ -37,6 +39,8 @@ _BLACKBOARD_STANDARD_COLUMNS: Set[str] = {
     "Last Access",
     "Availability",
 }
+
+_SUBMISSION_TIMESTAMP_SOURCES: Set[str] = {"csv", "latest-commit"}
 
 
 @dataclass
@@ -94,6 +98,7 @@ class GithubClassroomSummary:
     admin_report_file: Optional[str]
     deadline: Optional[str]
     late_submission_count: int
+    submission_timestamp_source: Optional[str]
     grade_column: str
     student_id_column: str
     assignment_files: List[str]
@@ -221,6 +226,71 @@ def _days_late(submitted_at: Optional[datetime], deadline: datetime) -> Optional
     if delta_seconds <= 0:
         return 0
     return math.ceil(delta_seconds / 86400)
+
+
+def _github_repository_full_name(repository_url: str) -> str:
+    text = repository_url.strip()
+    if not text:
+        raise ValueError(
+            "Cannot look up latest commit timestamp without a repository URL"
+        )
+
+    if text.startswith("git@github.com:"):
+        repo_path = text[len("git@github.com:") :]
+        if repo_path.endswith(".git"):
+            repo_path = repo_path[:-4]
+        parts = repo_path.split("/")
+    else:
+        parsed = urllib.parse.urlparse(text)
+        if parsed.netloc.lower() not in {"github.com", "www.github.com"}:
+            raise ValueError(f"Unsupported GitHub repository URL: {repository_url}")
+        parts = [part for part in parsed.path.split("/") if part]
+
+    if len(parts) < 2:
+        raise ValueError(
+            f"Unable to determine GitHub repository from URL: {repository_url}"
+        )
+
+    owner = parts[0]
+    repo = parts[1]
+    if repo.endswith(".git"):
+        repo = repo[:-4]
+    return f"{owner}/{repo}"
+
+
+def _lookup_latest_commit_timestamp(repository_url: str) -> str:
+    repo_full_name = _github_repository_full_name(repository_url)
+    command = [
+        "gh",
+        "api",
+        f"repos/{repo_full_name}/commits",
+        "--jq",
+        ".[0].commit.committer.date",
+    ]
+
+    try:
+        result = subprocess.run(
+            command,
+            capture_output=True,
+            check=False,
+            text=True,
+        )
+    except FileNotFoundError as exc:
+        raise RuntimeError(
+            "Unable to look up GitHub commit timestamps because the gh CLI was "
+            "not found. Install gh or rerun with --submission-timestamp-source csv."
+        ) from exc
+
+    if result.returncode != 0:
+        detail = result.stderr.strip() or result.stdout.strip()
+        raise RuntimeError(f"gh api failed while looking up {repo_full_name}: {detail}")
+
+    timestamp = result.stdout.strip()
+    if not timestamp:
+        raise RuntimeError(
+            f"gh api returned no latest commit timestamp for {repo_full_name}"
+        )
+    return timestamp
 
 
 def _load_csv(path: Path) -> Tuple[List[str], List[Dict[str, str]]]:
@@ -476,7 +546,15 @@ def _write_admin_report_csv(
     student_id_column: str,
     assignments: List[_AssignmentGrades],
     deadline: datetime,
+    submission_timestamp_source: str,
+    latest_commit_timestamp_lookup: Callable[[str], str],
 ) -> int:
+    if submission_timestamp_source not in _SUBMISSION_TIMESTAMP_SOURCES:
+        raise ValueError(
+            "Submission timestamp source must be one of: "
+            + ", ".join(sorted(_SUBMISSION_TIMESTAMP_SOURCES))
+        )
+
     fieldnames = [
         "student_id",
         "username",
@@ -491,6 +569,8 @@ def _write_admin_report_csv(
             [
                 f"{assignment.assignment_name} github_username",
                 f"{assignment.assignment_name} submission_timestamp",
+                f"{assignment.assignment_name} submission_timestamp_source",
+                f"{assignment.assignment_name} classroom_submission_timestamp",
                 f"{assignment.assignment_name} days_late",
                 f"{assignment.assignment_name} merit_mark",
                 f"{assignment.assignment_name} late_mark",
@@ -504,6 +584,7 @@ def _write_admin_report_csv(
     late_submission_count = 0
     total_tasks = len(assignments)
     deadline_text = deadline.isoformat()
+    latest_commit_timestamp_cache: Dict[str, str] = {}
 
     for template_row in template_rows:
         student_id = _normalise_student_id(template_row.get(student_id_column))
@@ -522,6 +603,7 @@ def _write_admin_report_csv(
             passed = assignment.student_passes.get(student_id, False)
             merit_mark = 100 if passed else 0
             submission_timestamp = ""
+            classroom_submission_timestamp = ""
             days_late_value: Optional[int] = None
             github_username = ""
             points_awarded = ""
@@ -529,17 +611,30 @@ def _write_admin_report_csv(
             student_repository_url = ""
 
             if submission_row:
-                submission_timestamp = str(
+                classroom_submission_timestamp = str(
                     submission_row.get("submission_timestamp", "")
                 )
-                submitted_at = _parse_timestamp(submission_timestamp)
-                days_late_value = _days_late(submitted_at, deadline)
+                has_submission_record = bool(classroom_submission_timestamp) or passed
                 github_username = str(submission_row.get("github_username", ""))
                 points_awarded = str(submission_row.get("points_awarded", ""))
                 points_available = str(submission_row.get("points_available", ""))
                 student_repository_url = str(
                     submission_row.get("student_repository_url", "")
                 )
+                if has_submission_record:
+                    if submission_timestamp_source == "csv":
+                        submission_timestamp = classroom_submission_timestamp
+                    else:
+                        if student_repository_url not in latest_commit_timestamp_cache:
+                            latest_commit_timestamp_cache[student_repository_url] = (
+                                latest_commit_timestamp_lookup(student_repository_url)
+                            )
+                        submission_timestamp = latest_commit_timestamp_cache[
+                            student_repository_url
+                        ]
+
+                    submitted_at = _parse_timestamp(submission_timestamp)
+                    days_late_value = _days_late(submitted_at, deadline)
 
             penalty_days = days_late_value or 0
             late_mark = max(0, merit_mark - (penalty_days * 10))
@@ -554,6 +649,12 @@ def _write_admin_report_csv(
                 {
                     f"{prefix} github_username": github_username,
                     f"{prefix} submission_timestamp": submission_timestamp,
+                    f"{prefix} submission_timestamp_source": (
+                        submission_timestamp_source if submission_timestamp else ""
+                    ),
+                    f"{prefix} classroom_submission_timestamp": (
+                        classroom_submission_timestamp
+                    ),
                     f"{prefix} days_late": (
                         "" if days_late_value is None else days_late_value
                     ),
@@ -589,6 +690,10 @@ def build_github_classroom_gradebook(
     summary_file: Optional[str] = None,
     deadline: Optional[str] = None,
     admin_report_file: Optional[str] = None,
+    submission_timestamp_source: str = "latest-commit",
+    latest_commit_timestamp_lookup: Callable[[str], str] = (
+        _lookup_latest_commit_timestamp
+    ),
 ) -> GithubClassroomSummary:
     """Aggregate pass/fail GitHub Classroom exports into a Blackboard CSV.
 
@@ -632,6 +737,11 @@ def build_github_classroom_gradebook(
     )
     if admin_report_file and deadline is None:
         raise ValueError("--admin-output requires --deadline")
+    if submission_timestamp_source not in _SUBMISSION_TIMESTAMP_SOURCES:
+        raise ValueError(
+            "Submission timestamp source must be one of: "
+            + ", ".join(sorted(_SUBMISSION_TIMESTAMP_SOURCES))
+        )
 
     output_path.parent.mkdir(parents=True, exist_ok=True)
     summary_path.parent.mkdir(parents=True, exist_ok=True)
@@ -723,6 +833,8 @@ def build_github_classroom_gradebook(
             target_student_id_column,
             assignments,
             parsed_deadline,
+            submission_timestamp_source,
+            latest_commit_timestamp_lookup,
         )
 
     summary = GithubClassroomSummary(
@@ -736,6 +848,9 @@ def build_github_classroom_gradebook(
         admin_report_file=str(admin_report_path) if parsed_deadline else None,
         deadline=parsed_deadline.isoformat() if parsed_deadline else None,
         late_submission_count=late_submission_count,
+        submission_timestamp_source=(
+            submission_timestamp_source if parsed_deadline else None
+        ),
         grade_column=target_grade_column,
         student_id_column=target_student_id_column,
         assignment_files=[str(path) for path in grade_files],
