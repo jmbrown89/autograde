@@ -709,10 +709,13 @@ def _write_trx_results(student_dir: Path, failed: bool = False) -> None:
 def _write_github_classroom_export(
     csv_path: Path,
     assignment_name: str,
-    grades: list[tuple[str, int]],
+    grades: list[tuple],
 ) -> None:
     rows = []
-    for student_id, points_awarded in grades:
+    for grade in grades:
+        student_id = grade[0]
+        points_awarded = grade[1]
+        submission_timestamp = grade[2] if len(grade) > 2 else "2026-05-01 12:00:00 UTC"
         rows.append(
             {
                 "assignment_name": assignment_name,
@@ -724,7 +727,7 @@ def _write_github_classroom_export(
                 ),
                 "student_repository_name": f"repo-{student_id or 'missing'}",
                 "student_repository_url": "https://github.com/example/repo",
-                "submission_timestamp": "2026-05-01 12:00:00 UTC",
+                "submission_timestamp": submission_timestamp,
                 "points_awarded": str(points_awarded),
                 "points_available": "1",
             }
@@ -880,6 +883,89 @@ def test_github_classroom_gradebook_scales_passes_into_blackboard_template(
     )
     assert unmatched_rows[0]["github_username"] == "missing-roster-user"
     assert unmatched_rows[0]["assignment_name"] == "Workshop 1"
+
+
+def test_github_classroom_admin_report_applies_daily_late_penalties(
+    tmp_path: Path,
+) -> None:
+    input_dir = tmp_path / "gh_classroom"
+    grade_column = "Assessment Item 2 [Total Pts: 100 Score] |123"
+    template = input_dir / "gc_template.csv"
+    _write_csv(
+        template,
+        ["Last Name", "First Name", "Username", "Student ID", grade_column],
+        [
+            {
+                "Last Name": "Smith",
+                "First Name": "Alice",
+                "Username": "11111111",
+                "Student ID": "11111111",
+                grade_column: "",
+            }
+        ],
+    )
+
+    deadline = "2026-05-12T17:00:00+01:00"
+    on_time = "2026-05-12 15:59:00 UTC"
+    one_minute_late = "2026-05-12 16:01:00 UTC"
+
+    _write_github_classroom_export(
+        input_dir / "workshop-1-grades-1.csv",
+        "Workshop 1",
+        [("11111111", 1, on_time)],
+    )
+    _write_github_classroom_export(
+        input_dir / "workshop-2-grades-1.csv",
+        "Workshop 2",
+        [("11111111", 1, on_time)],
+    )
+    _write_github_classroom_export(
+        input_dir / "workshop-3-grades-1.csv",
+        "Workshop 3",
+        [("11111111", 1, on_time)],
+    )
+    _write_github_classroom_export(
+        input_dir / "workshop-4-grades-1.csv",
+        "Workshop 4",
+        [("11111111", 1, one_minute_late)],
+    )
+    _write_github_classroom_export(
+        input_dir / "workshop-5-grades-1.csv",
+        "Workshop 5",
+        [("99999999", 0, on_time)],
+    )
+
+    summary = build_github_classroom_gradebook(
+        input_dir=str(input_dir),
+        template_file=str(template),
+        deadline=deadline,
+    )
+
+    assert summary.deadline == "2026-05-12T17:00:00+01:00"
+    assert summary.admin_report_file is not None
+    assert summary.late_submission_count == 1
+
+    upload_rows = list(
+        csv.DictReader(Path(summary.output_file).open(encoding="utf-8-sig"))
+    )
+    assert upload_rows[0][grade_column] == "80"
+
+    rows = list(csv.DictReader(Path(summary.admin_report_file).open(encoding="utf-8")))
+    assert len(rows) == 1
+    row = rows[0]
+
+    assert row["portfolio_merit_mark"] == "80"
+    assert row["portfolio_late_mark"] == "78"
+
+    assert row["Workshop 4 days_late"] == "1"
+    assert row["Workshop 4 merit_mark"] == "100"
+    assert row["Workshop 4 late_mark"] == "90"
+    assert row["Workshop 4 submission_timestamp"] == one_minute_late
+
+    assert row["Workshop 5 submission_timestamp"] == ""
+    assert row["Workshop 5 days_late"] == ""
+    assert row["Workshop 5 merit_mark"] == "0"
+    assert row["Workshop 5 late_mark"] == "0"
 
 
 def test_github_classroom_cli_command(tmp_path: Path) -> None:

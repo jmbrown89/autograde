@@ -119,12 +119,17 @@ autograde github-classroom \
 - `--grade-column` Template grade column to fill, if auto-detection is ambiguous
 - `--student-id-column` Template student ID column to match against
 - `--pattern` Glob for GitHub Classroom grade exports (default: `*-grades-*.csv`)
+- `--deadline` Optional portfolio deadline for an admin late-mark report; include
+  a timezone, e.g. `2026-05-12T17:00:00+01:00`
+- `--admin-output` Optional admin CSV path with one row per student and
+  per-workshop merit and late-mark columns
 
 Additional outputs are written beside the upload CSV:
 - `<output-stem>_summary.json`
 - `<output-stem>_histogram.csv`
 - `<output-stem>_histogram.svg`
 - `<output-stem>_unmatched_handles.csv`
+- `<output-stem>_admin_report.csv` when `--deadline` is supplied
 
 ## Output & Audit
 - Existing submissions are skipped unless `--force` is used

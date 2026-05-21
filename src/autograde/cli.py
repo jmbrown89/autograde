@@ -1055,6 +1055,20 @@ def cleanup(submissions_dir, remove_dirs, limit, verbose):
     help="Glob pattern for GitHub Classroom grade CSVs inside --input",
 )
 @click.option(
+    "--deadline",
+    default=None,
+    help=(
+        "Optional portfolio deadline for admin late-mark report. "
+        "Use a timezone, e.g. 2026-05-12T17:00:00+01:00."
+    ),
+)
+@click.option(
+    "--admin-output",
+    type=click.Path(path_type=Path),
+    default=None,
+    help="Optional admin CSV path for per-workshop merit and late marks",
+)
+@click.option(
     "-v",
     "--verbose",
     is_flag=True,
@@ -1067,6 +1081,8 @@ def github_classroom(
     grade_column,
     student_id_column,
     pattern,
+    deadline,
+    admin_output,
     verbose,
 ):
     """
@@ -1096,6 +1112,14 @@ def github_classroom(
             grade_column=grade_column,
             student_id_column=student_id_column,
             pattern=pattern,
+            deadline=deadline,
+            admin_report_file=str(admin_output) if admin_output else None,
+        )
+        admin_msg = (
+            f"\nAdmin report: {summary.admin_report_file} "
+            f"({summary.late_submission_count} late submissions)"
+            if summary.admin_report_file
+            else ""
         )
         click.echo(
             click.style(
@@ -1108,6 +1132,7 @@ def github_classroom(
                     f"Summary: {summary.summary_file}\n"
                     f"Histogram: {summary.histogram_svg_file}\n"
                     f"Unmatched handles: {summary.unmatched_handles_file}"
+                    f"{admin_msg}"
                 ),
                 fg="green",
             )

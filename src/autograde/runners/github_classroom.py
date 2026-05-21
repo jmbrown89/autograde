@@ -5,12 +5,19 @@ from __future__ import annotations
 import csv
 import json
 import logging
+import math
 from collections import Counter
 from dataclasses import asdict, dataclass, field
+from datetime import datetime, timezone
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from html import escape
 from pathlib import Path
 from typing import Dict, List, Optional, Sequence, Set, Tuple
+
+try:
+    from zoneinfo import ZoneInfo
+except ImportError:  # pragma: no cover - Python 3.8 compatibility
+    ZoneInfo = None  # type: ignore[assignment]
 
 logger = logging.getLogger(__name__)
 
@@ -84,6 +91,9 @@ class GithubClassroomSummary:
     histogram_file: str
     histogram_svg_file: str
     unmatched_handles_file: str
+    admin_report_file: Optional[str]
+    deadline: Optional[str]
+    late_submission_count: int
     grade_column: str
     student_id_column: str
     assignment_files: List[str]
@@ -104,6 +114,7 @@ class _AssignmentGrades:
     assignment_name: str
     rows: int
     student_passes: Dict[str, bool]
+    student_rows: Dict[str, Dict[str, str]]
     unmatched_handles: List[UnmatchedGithubHandle]
     rows_without_roster_identifier: int
     duplicate_student_rows: int
@@ -139,8 +150,77 @@ def _format_score(passed_tasks: int, total_tasks: int) -> str:
         raise ValueError("At least one GitHub Classroom grade CSV is required")
 
     score = (Decimal(passed_tasks) * Decimal(100)) / Decimal(total_tasks)
+    return _format_decimal_score(score)
+
+
+def _format_decimal_score(score: Decimal) -> str:
     rounded = score.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
     return format(rounded, "f").rstrip("0").rstrip(".") or "0"
+
+
+def _format_average_mark(total_mark: int, total_tasks: int) -> str:
+    if total_tasks <= 0:
+        raise ValueError("At least one GitHub Classroom grade CSV is required")
+    return _format_decimal_score(Decimal(total_mark) / Decimal(total_tasks))
+
+
+def _parse_timestamp(value: object) -> Optional[datetime]:
+    text = str(value or "").strip()
+    if not text:
+        return None
+
+    if text.endswith(" UTC"):
+        parsed = datetime.strptime(text, "%Y-%m-%d %H:%M:%S UTC")
+        return parsed.replace(tzinfo=timezone.utc)
+
+    if text.endswith("Z"):
+        text = f"{text[:-1]}+00:00"
+
+    parsed = datetime.fromisoformat(text)
+    if parsed.tzinfo is None:
+        return parsed.replace(tzinfo=timezone.utc)
+    return parsed
+
+
+def _parse_deadline(value: str) -> datetime:
+    text = value.strip()
+    if not text:
+        raise ValueError("Deadline cannot be empty")
+
+    if text.endswith(" UTC"):
+        parsed = datetime.strptime(text, "%Y-%m-%d %H:%M:%S UTC")
+        return parsed.replace(tzinfo=timezone.utc)
+
+    parts = text.rsplit(" ", 1)
+    if len(parts) == 2 and "/" in parts[1]:
+        if ZoneInfo is None:
+            raise ValueError(
+                "Timezone names such as Europe/London require Python 3.9+; "
+                "use an ISO-8601 offset instead, e.g. 2026-05-12T17:00:00+01:00."
+            )
+        parsed = datetime.fromisoformat(parts[0])
+        if parsed.tzinfo is not None:
+            return parsed
+        return parsed.replace(tzinfo=ZoneInfo(parts[1]))
+
+    if text.endswith("Z"):
+        text = f"{text[:-1]}+00:00"
+
+    parsed = datetime.fromisoformat(text)
+    if parsed.tzinfo is None:
+        raise ValueError(
+            "Deadline must include a timezone, e.g. 2026-05-12T17:00:00+01:00."
+        )
+    return parsed
+
+
+def _days_late(submitted_at: Optional[datetime], deadline: datetime) -> Optional[int]:
+    if submitted_at is None:
+        return None
+    delta_seconds = (submitted_at - deadline).total_seconds()
+    if delta_seconds <= 0:
+        return 0
+    return math.ceil(delta_seconds / 86400)
 
 
 def _load_csv(path: Path) -> Tuple[List[str], List[Dict[str, str]]]:
@@ -162,6 +242,7 @@ def _load_assignment(path: Path) -> _AssignmentGrades:
         )
 
     student_passes: Dict[str, bool] = {}
+    student_rows: Dict[str, Dict[str, str]] = {}
     unmatched_handles: List[UnmatchedGithubHandle] = []
     missing_roster = 0
     duplicate_rows = 0
@@ -192,14 +273,18 @@ def _load_assignment(path: Path) -> _AssignmentGrades:
         if student_id in student_passes:
             duplicate_rows += 1
             student_passes[student_id] = student_passes[student_id] or passed
+            if passed or not student_rows[student_id].get("submission_timestamp"):
+                student_rows[student_id] = dict(row)
         else:
             student_passes[student_id] = passed
+            student_rows[student_id] = dict(row)
 
     return _AssignmentGrades(
         path=path,
         assignment_name=assignment_name,
         rows=len(rows),
         student_passes=student_passes,
+        student_rows=student_rows,
         unmatched_handles=unmatched_handles,
         rows_without_roster_identifier=missing_roster,
         duplicate_student_rows=duplicate_rows,
@@ -385,6 +470,115 @@ def _write_unmatched_handles_csv(
             )
 
 
+def _write_admin_report_csv(
+    path: Path,
+    template_rows: List[Dict[str, str]],
+    student_id_column: str,
+    assignments: List[_AssignmentGrades],
+    deadline: datetime,
+) -> int:
+    fieldnames = [
+        "student_id",
+        "username",
+        "first_name",
+        "last_name",
+        "deadline",
+        "portfolio_merit_mark",
+        "portfolio_late_mark",
+    ]
+    for assignment in assignments:
+        fieldnames.extend(
+            [
+                f"{assignment.assignment_name} github_username",
+                f"{assignment.assignment_name} submission_timestamp",
+                f"{assignment.assignment_name} days_late",
+                f"{assignment.assignment_name} merit_mark",
+                f"{assignment.assignment_name} late_mark",
+                f"{assignment.assignment_name} points_awarded",
+                f"{assignment.assignment_name} points_available",
+                f"{assignment.assignment_name} student_repository_url",
+            ]
+        )
+
+    rows: List[Dict[str, object]] = []
+    late_submission_count = 0
+    total_tasks = len(assignments)
+    deadline_text = deadline.isoformat()
+
+    for template_row in template_rows:
+        student_id = _normalise_student_id(template_row.get(student_id_column))
+        row: Dict[str, object] = {
+            "student_id": student_id,
+            "username": str(template_row.get("Username", "")),
+            "first_name": str(template_row.get("First Name", "")),
+            "last_name": str(template_row.get("Last Name", "")),
+            "deadline": deadline_text,
+        }
+        total_merit_mark = 0
+        total_late_mark = 0
+
+        for assignment in assignments:
+            submission_row = assignment.student_rows.get(student_id)
+            passed = assignment.student_passes.get(student_id, False)
+            merit_mark = 100 if passed else 0
+            submission_timestamp = ""
+            days_late_value: Optional[int] = None
+            github_username = ""
+            points_awarded = ""
+            points_available = ""
+            student_repository_url = ""
+
+            if submission_row:
+                submission_timestamp = str(
+                    submission_row.get("submission_timestamp", "")
+                )
+                submitted_at = _parse_timestamp(submission_timestamp)
+                days_late_value = _days_late(submitted_at, deadline)
+                github_username = str(submission_row.get("github_username", ""))
+                points_awarded = str(submission_row.get("points_awarded", ""))
+                points_available = str(submission_row.get("points_available", ""))
+                student_repository_url = str(
+                    submission_row.get("student_repository_url", "")
+                )
+
+            penalty_days = days_late_value or 0
+            late_mark = max(0, merit_mark - (penalty_days * 10))
+            if penalty_days > 0:
+                late_submission_count += 1
+
+            total_merit_mark += merit_mark
+            total_late_mark += late_mark
+
+            prefix = assignment.assignment_name
+            row.update(
+                {
+                    f"{prefix} github_username": github_username,
+                    f"{prefix} submission_timestamp": submission_timestamp,
+                    f"{prefix} days_late": (
+                        "" if days_late_value is None else days_late_value
+                    ),
+                    f"{prefix} merit_mark": merit_mark,
+                    f"{prefix} late_mark": late_mark,
+                    f"{prefix} points_awarded": points_awarded,
+                    f"{prefix} points_available": points_available,
+                    f"{prefix} student_repository_url": student_repository_url,
+                }
+            )
+
+        row["portfolio_merit_mark"] = _format_average_mark(
+            total_merit_mark, total_tasks
+        )
+        row["portfolio_late_mark"] = _format_average_mark(total_late_mark, total_tasks)
+        rows.append(row)
+
+    with open(path, "w", encoding="utf-8", newline="") as fh:
+        writer = csv.DictWriter(fh, fieldnames=fieldnames)
+        writer.writeheader()
+        writer.writerows(rows)
+
+    return late_submission_count
+
+
 def build_github_classroom_gradebook(
     input_dir: str,
     template_file: str,
@@ -393,6 +587,8 @@ def build_github_classroom_gradebook(
     student_id_column: Optional[str] = None,
     pattern: str = "*-grades-*.csv",
     summary_file: Optional[str] = None,
+    deadline: Optional[str] = None,
+    admin_report_file: Optional[str] = None,
 ) -> GithubClassroomSummary:
     """Aggregate pass/fail GitHub Classroom exports into a Blackboard CSV.
 
@@ -429,6 +625,14 @@ def build_github_classroom_gradebook(
     unmatched_handles_path = output_path.with_name(
         f"{output_path.stem}_unmatched_handles.csv"
     )
+    admin_report_path = (
+        Path(admin_report_file)
+        if admin_report_file
+        else output_path.with_name(f"{output_path.stem}_admin_report.csv")
+    )
+    if admin_report_file and deadline is None:
+        raise ValueError("--admin-output requires --deadline")
+
     output_path.parent.mkdir(parents=True, exist_ok=True)
     summary_path.parent.mkdir(parents=True, exist_ok=True)
 
@@ -509,6 +713,17 @@ def build_github_classroom_gradebook(
     _write_histogram_csv(histogram_path, histogram)
     _write_histogram_svg(histogram_svg_path, histogram)
     _write_unmatched_handles_csv(unmatched_handles_path, unmatched_handles)
+    parsed_deadline = _parse_deadline(deadline) if deadline else None
+    late_submission_count = 0
+    if parsed_deadline is not None:
+        admin_report_path.parent.mkdir(parents=True, exist_ok=True)
+        late_submission_count = _write_admin_report_csv(
+            admin_report_path,
+            template_rows,
+            target_student_id_column,
+            assignments,
+            parsed_deadline,
+        )
 
     summary = GithubClassroomSummary(
         input_dir=str(input_path),
@@ -518,6 +733,9 @@ def build_github_classroom_gradebook(
         histogram_file=str(histogram_path),
         histogram_svg_file=str(histogram_svg_path),
         unmatched_handles_file=str(unmatched_handles_path),
+        admin_report_file=str(admin_report_path) if parsed_deadline else None,
+        deadline=parsed_deadline.isoformat() if parsed_deadline else None,
+        late_submission_count=late_submission_count,
         grade_column=target_grade_column,
         student_id_column=target_student_id_column,
         assignment_files=[str(path) for path in grade_files],
