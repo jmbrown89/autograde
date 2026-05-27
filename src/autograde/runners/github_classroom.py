@@ -16,6 +16,8 @@ from html import escape
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Sequence, Set, Tuple
 
+from tqdm import tqdm
+
 try:
     from zoneinfo import ZoneInfo
 except ImportError:  # pragma: no cover - Python 3.8 compatibility
@@ -293,6 +295,10 @@ def _lookup_latest_commit_timestamp(repository_url: str) -> str:
     return timestamp
 
 
+def _has_submission_record(submission_row: Dict[str, str], passed: bool) -> bool:
+    return bool(str(submission_row.get("submission_timestamp", ""))) or passed
+
+
 def _load_csv(path: Path) -> Tuple[List[str], List[Dict[str, str]]]:
     with open(path, encoding="utf-8-sig", newline="") as fh:
         reader = csv.DictReader(fh)
@@ -540,6 +546,42 @@ def _write_unmatched_handles_csv(
             )
 
 
+def _collect_latest_commit_repository_urls(
+    template_rows: List[Dict[str, str]],
+    student_id_column: str,
+    assignments: List[_AssignmentGrades],
+) -> List[str]:
+    repository_urls: Set[str] = set()
+    for template_row in template_rows:
+        student_id = _normalise_student_id(template_row.get(student_id_column))
+        for assignment in assignments:
+            submission_row = assignment.student_rows.get(student_id)
+            if not submission_row:
+                continue
+
+            passed = assignment.student_passes.get(student_id, False)
+            if _has_submission_record(submission_row, passed):
+                repository_urls.add(
+                    str(submission_row.get("student_repository_url", ""))
+                )
+
+    return sorted(repository_urls)
+
+
+def _fetch_latest_commit_timestamp_cache(
+    repository_urls: List[str],
+    latest_commit_timestamp_lookup: Callable[[str], str],
+) -> Dict[str, str]:
+    timestamp_cache: Dict[str, str] = {}
+    for repository_url in tqdm(
+        repository_urls,
+        desc="Fetching GitHub commit timestamps",
+        unit="repo",
+    ):
+        timestamp_cache[repository_url] = latest_commit_timestamp_lookup(repository_url)
+    return timestamp_cache
+
+
 def _write_admin_report_csv(
     path: Path,
     template_rows: List[Dict[str, str]],
@@ -585,6 +627,15 @@ def _write_admin_report_csv(
     total_tasks = len(assignments)
     deadline_text = deadline.isoformat()
     latest_commit_timestamp_cache: Dict[str, str] = {}
+    if submission_timestamp_source == "latest-commit":
+        latest_commit_timestamp_cache = _fetch_latest_commit_timestamp_cache(
+            _collect_latest_commit_repository_urls(
+                template_rows,
+                student_id_column,
+                assignments,
+            ),
+            latest_commit_timestamp_lookup,
+        )
 
     for template_row in template_rows:
         student_id = _normalise_student_id(template_row.get(student_id_column))
@@ -614,7 +665,7 @@ def _write_admin_report_csv(
                 classroom_submission_timestamp = str(
                     submission_row.get("submission_timestamp", "")
                 )
-                has_submission_record = bool(classroom_submission_timestamp) or passed
+                has_submission_record = _has_submission_record(submission_row, passed)
                 github_username = str(submission_row.get("github_username", ""))
                 points_awarded = str(submission_row.get("points_awarded", ""))
                 points_available = str(submission_row.get("points_available", ""))
@@ -625,10 +676,6 @@ def _write_admin_report_csv(
                     if submission_timestamp_source == "csv":
                         submission_timestamp = classroom_submission_timestamp
                     else:
-                        if student_repository_url not in latest_commit_timestamp_cache:
-                            latest_commit_timestamp_cache[student_repository_url] = (
-                                latest_commit_timestamp_lookup(student_repository_url)
-                            )
                         submission_timestamp = latest_commit_timestamp_cache[
                             student_repository_url
                         ]
