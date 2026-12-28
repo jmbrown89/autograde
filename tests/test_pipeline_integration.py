@@ -196,6 +196,36 @@ def test_rename_then_normalise_pipeline(tmp_path: Path) -> None:
     # Noise removed during normalise.
     assert not (student_1_code / "__MACOSX").exists()
     assert not (student_1_code / ".DS_Store").exists()
+    report = write_student_pipeline_report(student_1_code.parent)
+    assert "wrapper folders" not in report.read_text(encoding="utf-8")
+
+
+def test_corrupt_zips_do_not_block_valid_archives(tmp_path: Path) -> None:
+    bulk = tmp_path / "bulk.zip"
+    valid = tmp_path / "valid.zip"
+    _write_zip(valid, {"main.slnx": "solution"})
+    with ZipFile(bulk, "w") as zf:
+        zf.writestr(
+            "Task_123_attempt.txt",
+            "Name: Alex Jones (123)\nDate Submitted: Monday\n"
+            "Filename: broken.zip\nFilename: bad-crc.zip\nFilename: valid.zip\n",
+        )
+        zf.writestr("broken.zip", b"not a ZIP")
+        # Alter the stored contents without updating the member's CRC.
+        zf.writestr("bad-crc.zip", valid.read_bytes().replace(b"solution", b"damaged!"))
+        zf.write(valid, valid.name)
+
+    output = tmp_path / "out"
+    rename_submissions(str(bulk), output_dir=str(output))
+    student = output / "Alex_Jones_(123)"
+    assert (student / "code" / "main.slnx").read_text(encoding="utf-8") == "solution"
+    errors = (student / "errors.txt").read_text(encoding="utf-8")
+    assert "broken.zip" in errors and "bad-crc.zip" in errors
+    report = write_student_pipeline_report(student).read_text(encoding="utf-8")
+    assert "✗ Rename: processed-with-errors" in report
+    assert report.count("Invalid or corrupt ZIP") == 2
+    assert "broken.zip" in report and "bad-crc.zip" in report
+    assert "valid.zip" not in report
 
 
 def test_run_command_incremental_default_skips_existing(tmp_path: Path) -> None:
@@ -655,6 +685,22 @@ def test_normalise_selects_valid_interior_root(tmp_path: Path) -> None:
     assert summary.results[0].status == "flattened"
     assert (code_dir / "main.slnx").is_file()
     assert not outer.exists()
+    report = write_student_pipeline_report(code_dir.parent).read_text(encoding="utf-8")
+    assert "2 wrapper folders" in report
+
+
+def test_report_flags_deep_wrappers_when_normalisation_fails(tmp_path: Path) -> None:
+    student = tmp_path / "Alex"
+    project = student / "code" / "a" / "b" / "c" / "d"
+    project.mkdir(parents=True)
+    (project / "main.slnx").touch()
+
+    summary = normalise_submissions(str(tmp_path), expected_root_entries={"main.slnx"})
+
+    assert summary.results[0].status == "structure-mismatch"
+    assert (project / "main.slnx").is_file()
+    report = write_student_pipeline_report(student).read_text(encoding="utf-8")
+    assert "4 wrapper folders" in report
 
 
 # ---------------------------------------------------------------------------

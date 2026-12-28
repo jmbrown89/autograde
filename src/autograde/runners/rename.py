@@ -8,6 +8,7 @@ from pathlib import Path
 from shutil import copy, rmtree
 from typing import Dict, List, Optional, Set, Tuple, Union
 from zipfile import BadZipFile, ZipFile
+from zlib import error as ZlibError
 
 from tqdm import tqdm
 
@@ -27,6 +28,7 @@ class RenameStudentResult:
     discarded_attempts: int = 0
     selected_attempt_file: Optional[str] = None
     superseded_attempt_files: List[str] = field(default_factory=list)
+    invalid_archives: List[str] = field(default_factory=list)
 
 
 @dataclass
@@ -288,6 +290,7 @@ class SubmissionRenamer:
         # Extract code files
         extracted_files = 0
         local_errors: List[str] = []
+        invalid_archives: List[str] = []
         for filename in metadata.filenames:
             zip_path = submission_dir / filename
             if not zip_path.exists():
@@ -303,7 +306,11 @@ class SubmissionRenamer:
                 extracted_files += 1
                 logger.debug(f"Extracted {filename} to {code_dir}")
             except Exception as e:
-                msg = f"Failed to extract {filename}: {e}"
+                if isinstance(e, (BadZipFile, EOFError, ZlibError)):
+                    invalid_archives.append(filename)
+                    msg = f"Invalid or corrupt ZIP {filename}: {e}"
+                else:
+                    msg = f"Failed to extract {filename}: {e}"
                 self._log_error(student_dir, msg)
                 local_errors.append(msg)
                 errors.add(metadata.name_normalized)
@@ -339,6 +346,7 @@ class SubmissionRenamer:
             discarded_attempts=discarded_attempts,
             selected_attempt_file=txt_file.name,
             superseded_attempt_files=list(superseded_files or []),
+            invalid_archives=invalid_archives,
         )
 
     @staticmethod
