@@ -125,7 +125,6 @@ def _status_icon(status: Optional[str]) -> str:
         "pass",
         "passed",
         "processed",
-        "processed-with-errors",
         "flattened",
         "unchanged",
         "completed",
@@ -135,6 +134,7 @@ def _status_icon(status: Optional[str]) -> str:
         "fail",
         "failed",
         "error",
+        "processed-with-errors",
         "timeout",
         "missing-code-dir",
         "structure-mismatch",
@@ -181,6 +181,13 @@ def _append_pipeline_summary(
             f"  - report matched: {_bool_icon(rename_entry.get('report_matched', False))}"
         )
         lines.append(f"  - older attempts discarded: {discarded_attempts}")
+        for archive in rename_entry.get("invalid_archives", []):
+            # Keep the filename inside the Markdown code span.
+            name = archive.replace("`", "'")
+            lines.append(
+                f"  - **Invalid or corrupt ZIP:** `{name}`. "
+                "Create a new ZIP and check that it extracts before resubmitting."
+            )
     else:
         lines.append("- • Rename: -")
 
@@ -193,6 +200,12 @@ def _append_pipeline_summary(
         )
         lines.append(f"  - moved items: {normalise_entry.get('moved_items', 0)}")
         lines.append(f"  - noise removed: {normalise_entry.get('removed_noise', 0)}")
+        depth = normalise_entry.get("wrapper_depth", 0)
+        if depth >= 2:
+            lines.append(
+                f"  - **Excessive nesting:** {depth} wrapper folders above the project. "
+                "Zip the contents of the project folder instead."
+            )
     else:
         lines.append("- • Normalise: -")
 

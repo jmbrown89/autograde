@@ -29,6 +29,7 @@ class StudentNormaliseResult:
     conflict_items: int
     chosen_root: str
     status: str
+    wrapper_depth: int = 0
 
 
 @dataclass
@@ -146,6 +147,7 @@ class SubmissionNormaliser:
                 conflict_items=0,
                 chosen_root=str(chosen_root.relative_to(code_dir)),
                 status="structure-mismatch",
+                wrapper_depth=self._nested_project_depth(code_dir),
             )
 
         if chosen_root == code_dir:
@@ -169,6 +171,7 @@ class SubmissionNormaliser:
                 conflict_items=conflict_items,
                 chosen_root=str(chosen_root.relative_to(code_dir)),
                 status="flattened",
+                wrapper_depth=self._depth(code_dir, chosen_root),
             )
         except Exception as e:
             logger.warning("Failed to normalise %s: %s", student_dir.name, e)
@@ -180,7 +183,22 @@ class SubmissionNormaliser:
                 conflict_items=0,
                 chosen_root=str(chosen_root.relative_to(code_dir)),
                 status="error",
+                wrapper_depth=self._depth(code_dir, chosen_root),
             )
+
+    def _nested_project_depth(self, code_dir: Path) -> int:
+        """Diagnose extra wrappers beyond the root search limit without moving files."""
+        root = code_dir
+        while True:
+            try:
+                entries = self._root_entries(root)
+            except OSError:
+                return 0
+            if len(entries) != 1 or entries[0].is_symlink() or not entries[0].is_dir():
+                return 0
+            root = entries[0]
+            if self._passes_structure_checks(root):
+                return self._depth(code_dir, root)
 
     def _load_expected_root_entries(self) -> Set[str]:
         if not self.starter_zip:
@@ -219,12 +237,16 @@ class SubmissionNormaliser:
 
         return removed
 
-    def _choose_project_root(self, code_dir: Path) -> Path:
-        top_level_entries = [
+    @staticmethod
+    def _root_entries(code_dir: Path) -> List[Path]:
+        return [
             p
             for p in code_dir.iterdir()
             if p.name not in _NOISE_DIRS and p.name not in _NOISE_FILES
         ]
+
+    def _choose_project_root(self, code_dir: Path) -> Path:
+        top_level_entries = self._root_entries(code_dir)
         top_level_dirs = [p for p in top_level_entries if p.is_dir()]
         top_level_files = [p for p in top_level_entries if p.is_file()]
 
