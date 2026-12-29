@@ -19,6 +19,7 @@ from autograde.runners.normalise import normalise_submissions
 from autograde.runners.rename import rename_submissions
 from autograde.runners.report import build_report
 from autograde.runners.student_report import write_student_pipeline_report
+from autograde.runners.validate import validate_submissions_from_data
 
 
 def _write_zip(zip_path: Path, files: dict[str, str]) -> None:
@@ -540,6 +541,90 @@ def test_diff_submissions_can_generate_pdf_reports(tmp_path: Path, monkeypatch) 
     assert (
         dataset["output_dir"] / "Jane_Doe_(22222222)" / "submission_report.pdf"
     ).is_file()
+
+
+def test_long_windows_report_paths(tmp_path: Path, monkeypatch) -> None:
+    # The original Markdown path fits exactly, but the PDF is one unit longer.
+    monkeypatch.chdir(tmp_path)
+    submissions = Path("subs")
+    starter = Path("starter.zip")
+    _write_zip(starter, {"starter/main.cs": "original"})
+    monkeypatch.setattr(sys, "platform", "win32")
+
+    def units(path: Path) -> int:
+        return len(str(path.absolute()).encode("utf-16-le")) // 2
+
+    def render(md: Path, pdf: Path) -> None:
+        assert units(md) < 260
+        assert units(pdf) < 260
+        pdf.write_text(md.read_text(encoding="utf-8"), encoding="utf-8")
+
+    monkeypatch.setattr(diff_runner, "_md_to_pdf", render)
+    for number in (1, 2):
+        suffix = f"_🦉_({number})"
+        padding = 238 - units(submissions / suffix)
+        student = submissions / ("A" * padding + suffix)
+        assert units(student / "submission_report.pdf") == 260
+        (student / "code").mkdir(parents=True)
+        for name in ("report.md", "report.pdf"):
+            (student / name).write_bytes(b"student work")
+
+    summary = diff_submissions(str(submissions), str(starter), pdf=True)
+    assert summary.processed_students == 2
+    assert len({r.report_file for r in summary.results}) == 2
+    assert validate_submissions_from_data(str(submissions), {}).passed_students == 2
+    assert validate_submissions_from_data(str(submissions), {}).skipped_students == 2
+    with Path(build_report(submissions).output_file).open(encoding="utf-8") as fh:
+        assert [row["validate_status"] for row in csv.DictReader(fh)] == [
+            "pass",
+            "pass",
+        ]
+    saved = json.loads((submissions / "code_diff_summary.json").read_text())
+    for result in saved["results"]:
+        md = Path(result["report_file"])
+        student = submissions / result["student"]
+        assert md.parent == student
+        for name in ("report.md", "report.pdf"):
+            assert (student / name).read_bytes() == b"student work"
+        assert result["student"] in md.read_text(encoding="utf-8")
+        assert "Validate: pass" in md.read_text(encoding="utf-8")
+        assert result["student"] in md.with_suffix(".pdf").read_text(encoding="utf-8")
+        assert write_student_pipeline_report(student) == md
+
+
+def test_windows_report_path_limits(tmp_path: Path, monkeypatch) -> None:
+    from autograde.runners.student_report import student_report_path
+
+    monkeypatch.setattr(sys, "platform", "win32")
+    prefix = "A" * (236 - len(str(tmp_path).encode("utf-16-le")) // 2)
+    student = tmp_path / prefix
+    assert student_report_path(student) == student / "submission_report.md"
+
+    # Even a short report name won't fit. Keep distinct, stable names next
+    # to the cohort summary for students whose names differ only at the end.
+    a = tmp_path / (prefix + "_Student_(11111111)")
+    b = tmp_path / (prefix + "_Student_(22222222)")
+    first = student_report_path(a)
+    assert first == student_report_path(a)
+    assert first != student_report_path(b)
+    assert first.parent == tmp_path
+    assert len(str(first.with_suffix(".pdf")).encode("utf-16-le")) // 2 < 260
+
+    # A deep cohort folder also leaves less room for the fallback name.
+    cohort = student / "x"
+    first = student_report_path(cohort / "Smith_(11111111)")
+    second = student_report_path(cohort / "Smith_(22222222)")
+    assert first != second
+    for md in (first, second):
+        assert md.parent == cohort
+        assert len(str(md.with_suffix(".pdf")).encode("utf-16-le")) // 2 < 260
+
+
+def test_long_posix_report_names_stay_unchanged(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setattr(sys, "platform", "linux")
+    student = tmp_path / ("A" * (238 - len(str(tmp_path)) - 1))
+    student.mkdir()
+    assert write_student_pipeline_report(student) == student / "submission_report.md"
 
 
 def test_cleanup_submissions_removes_configured_build_dirs(tmp_path: Path) -> None:

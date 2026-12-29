@@ -376,7 +376,7 @@ def normalise(input_arg, input_opt, starter, dry_run, limit, verbose):
 @click.option(
     "--diff-pdf",
     is_flag=True,
-    help="Also generate submission_report.pdf for each student",
+    help="Also generate a PDF alongside each student's Markdown report",
 )
 @click.option(
     "--validate-config",
@@ -898,7 +898,7 @@ def validate(submissions_dir, config_file, force, limit, verbose):
 @click.option(
     "--pdf",
     is_flag=True,
-    help="Also generate submission_report.pdf for each student",
+    help="Also generate a PDF alongside each student's Markdown report",
 )
 @click.option(
     "-v",
@@ -912,9 +912,10 @@ def diff(submissions_dir, starter_zip, limit, include_glob, pdf, verbose):
 
     For each student:
     - compares text source files in code/ against starter zip contents
-    - writes a submission_report.md report with pipeline summary and diff snippets
+    - writes a Markdown report with pipeline summary and diff snippets
 
-    Also writes code_diff_summary.json at the submissions root.
+    On Windows, long paths may shorten or relocate submission_report.md.
+    See report_file in code_diff_summary.json at the submissions root.
     """
     _configure_logging(verbose)
 

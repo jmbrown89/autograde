@@ -9,6 +9,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Dict, List, Optional
 
+from .student_report import report_data_path
+
 logger = logging.getLogger(__name__)
 
 
@@ -46,7 +48,7 @@ class ReportSummary:
 
 def _load_json(path: Path) -> Optional[dict]:
     try:
-        with open(path) as fh:
+        with open(report_data_path(path)) as fh:
             return json.load(fh)
     except Exception:
         return None
@@ -137,7 +139,7 @@ def build_report(
     if has_diff:
         fieldnames += ["diff_added", "diff_modified", "diff_removed", "diff_changed"]
 
-    with open(output_file, "w", newline="", encoding="utf-8") as fh:
+    with open(report_data_path(output_file), "w", newline="", encoding="utf-8") as fh:
         writer = csv.DictWriter(fh, fieldnames=fieldnames, extrasaction="ignore")
         writer.writeheader()
         for row in rows:

@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
+import os
+import sys
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 from xml.etree import ElementTree as ET
@@ -11,9 +14,44 @@ REPORT_MARKDOWN_NAME = "submission_report.md"
 REPORT_PDF_NAME = "submission_report.pdf"
 
 
+def _windows_room(path: Path) -> int:
+    # MAX_PATH includes the terminating NUL. Count UTF-16 units, not code points.
+    return 259 - len(os.path.abspath(path).encode("utf-16-le", "surrogatepass")) // 2
+
+
+def student_report_path(student_dir: Path) -> Path:
+    """Pick one stem for both formats, allowing for the longer PDF extension."""
+    if sys.platform != "win32" or _windows_room(student_dir / REPORT_PDF_NAME) >= 0:
+        return student_dir / REPORT_MARKDOWN_NAME
+    if _windows_room(student_dir / "ag-rpt.pdf") >= 0:
+        return student_dir / "ag-rpt.md"
+
+    # The student directory itself is too long. Use the full name (including
+    # the student ID) to distinguish reports alongside code_diff_summary.json.
+    room = _windows_room(student_dir.parent / "r-.pdf")
+    if room < 10:
+        # Don't truncate the identifier further. Use native extended paths
+        # and let the PDF renderer work in a short temporary directory.
+        return report_data_path(student_dir / REPORT_MARKDOWN_NAME)
+    key = hashlib.blake2b(student_dir.name.encode("utf-8"), digest_size=8).hexdigest()
+    return student_dir.parent / f"r-{key[:room]}.md"
+
+
+def report_data_path(path: Path) -> Path:
+    """Keep internal files at their original location beyond MAX_PATH."""
+    if os.name != "nt" or _windows_room(path) >= 0:
+        return path
+    absolute = os.path.abspath(path)
+    if absolute.startswith("\\\\?\\"):
+        return path
+    if absolute.startswith("\\\\"):
+        return Path("\\\\?\\UNC\\" + absolute[2:])
+    return Path("\\\\?\\" + absolute)
+
+
 def _load_json(path: Path) -> Optional[dict]:
     try:
-        with open(path, encoding="utf-8") as fh:
+        with open(report_data_path(path), encoding="utf-8") as fh:
             return json.load(fh)
     except Exception:
         return None
@@ -240,7 +278,7 @@ def _append_pipeline_summary(
     else:
         lines.append("- • Tests: none found")
 
-    errors_file = student_dir / "errors.txt"
+    errors_file = report_data_path(student_dir / "errors.txt")
     if errors_file.exists():
         errors = [
             line.strip()
@@ -407,6 +445,6 @@ def write_student_pipeline_report(student_dir: Path) -> Path:
     _append_trx_results(lines, student_dir, trx_runs)
     _append_diff(lines, diff_data)
 
-    report_path = student_dir / REPORT_MARKDOWN_NAME
+    report_path = student_report_path(student_dir)
     report_path.write_text("\n".join(lines), encoding="utf-8")
     return report_path
