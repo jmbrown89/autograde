@@ -22,7 +22,7 @@ except ImportError:
 
 from tqdm import tqdm
 
-from .student_report import write_student_pipeline_report
+from .student_report import report_data_path, write_student_pipeline_report
 
 logger = logging.getLogger(__name__)
 
@@ -274,7 +274,7 @@ class SubmissionValidator:
             steps=step_results,
         )
 
-        results_file = student_dir / "validate_results.json"
+        results_file = report_data_path(student_dir / "validate_results.json")
         with open(results_file, "w") as fh:
             json.dump(asdict(student_result), fh, indent=2)
 
@@ -305,7 +305,7 @@ class SubmissionValidator:
         passed = failed = errored = skipped = 0
 
         for student_dir in tqdm(student_dirs, desc="Validating", unit="student"):
-            results_file = student_dir / "validate_results.json"
+            results_file = report_data_path(student_dir / "validate_results.json")
 
             if results_file.exists() and not force:
                 logger.info(
@@ -379,7 +379,7 @@ class SubmissionValidator:
         )
 
         summary_file = submissions_dir / "validate_summary.json"
-        with open(summary_file, "w") as fh:
+        with open(report_data_path(summary_file), "w") as fh:
             json.dump(asdict(summary), fh, indent=2)
 
         return summary

@@ -17,8 +17,8 @@ from zipfile import ZipFile
 from tqdm import tqdm
 
 from .student_report import (
-    REPORT_MARKDOWN_NAME,
-    REPORT_PDF_NAME,
+    report_data_path,
+    student_report_path,
     write_student_pipeline_report,
 )
 
@@ -120,7 +120,7 @@ class SubmissionDiffer:
                     modified_files=0,
                     removed_files=0,
                     changed_files=0,
-                    report_file=str(student_dir / REPORT_MARKDOWN_NAME),
+                    report_file=str(student_report_path(student_dir)),
                     error=str(exc),
                 )
             results.append(result)
@@ -135,7 +135,7 @@ class SubmissionDiffer:
         )
 
         summary_path = submissions_dir / "code_diff_summary.json"
-        with open(summary_path, "w", encoding="utf-8") as fh:
+        with open(report_data_path(summary_path), "w", encoding="utf-8") as fh:
             json.dump(asdict(summary), fh, indent=2)
 
         return summary
@@ -147,10 +147,9 @@ class SubmissionDiffer:
 
         student_files = self._load_student_files(code_dir)
         diffs = self._build_diffs(self.starter_files, student_files)
-        report_path = student_dir / REPORT_MARKDOWN_NAME
-        diff_json_path = student_dir / "code_diff.json"
+        diff_json_path = report_data_path(student_dir / "code_diff.json")
         self._write_diff_json(diff_json_path, student_dir.name, diffs)
-        write_student_pipeline_report(student_dir)
+        report_path = write_student_pipeline_report(student_dir)
 
         added = sum(1 for d in diffs if d.status == "added")
         modified = sum(1 for d in diffs if d.status == "modified")
@@ -416,7 +415,7 @@ def _md_to_pdf(md_path: Path, pdf_path: Path) -> None:
     if pandoc is None:
         print("✗ PDF generation requires pandoc to be installed and on PATH.")
         return
-    title = md_path.stem.replace("_", " ").title()
+    title = "Submission Report"
 
     with tempfile.TemporaryDirectory(prefix="autograde-report-") as tmp:
         tmp_path = Path(tmp)
@@ -481,6 +480,22 @@ def _md_to_pdf(md_path: Path, pdf_path: Path) -> None:
             print(f"✗ PDF generation failed: {e}")
 
 
+def _render_report_pdf(md_path: Path) -> None:
+    pdf_path = md_path.with_suffix(".pdf")
+    if not str(md_path).startswith("\\\\?\\"):
+        _md_to_pdf(md_path, pdf_path)
+        return
+
+    # External renderers may not support extended Windows paths.
+    with tempfile.TemporaryDirectory(prefix="autograde-") as tmp:
+        source = Path(tmp) / "report.md"
+        output = source.with_suffix(".pdf")
+        shutil.copyfile(md_path, source)
+        _md_to_pdf(source, output)
+        if output.is_file():
+            shutil.copyfile(output, pdf_path)
+
+
 def diff_submissions(
     submissions_dir: str,
     starter_zip: str,
@@ -504,8 +519,5 @@ def diff_submissions(
             desc="Rendering report PDFs",
             unit="student",
         ):
-            if result.status == "success":
-                md_path = Path(result.report_file)
-                pdf_path = md_path.parent / REPORT_PDF_NAME
-                _md_to_pdf(md_path, pdf_path)
+            _render_report_pdf(Path(result.report_file))
     return summary
